@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Argos Home</string>
+    <string name="home_service_description">Abre Argos Home al pulsar Inicio en el mando. Solo mira qué pantalla está abierta; no lee lo que escribes ni el contenido de las apps.</string>
+</resources>

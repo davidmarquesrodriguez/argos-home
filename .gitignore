@@ -1,0 +1,31 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+
+# App de Windows
+windows/dist/
+windows/src/ArgosHome.Windows/wwwroot/
+# Built by the Android project (gradlew :app:exportToWindows)
+windows/src/ArgosHome.Windows/launcher/
+
+# Web
+node_modules/
+*.tsbuildinfo
+
+# Android (launcher)
+.gradle/
+local.properties
+build/
+*.keystore
+*.jks
+android/key.properties
+.kotlin/
+android/app/release/
+
+# Sistema
+Thumbs.db
+.DS_Store
+windows/publish.log

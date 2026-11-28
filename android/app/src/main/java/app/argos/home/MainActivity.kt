@@ -1,0 +1,116 @@
+package app.argos.home
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.argos.home.data.LauncherPrefs
+import app.argos.home.ui.HomeScreen
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    /** Each time the Home button brings the launcher back, the screen returns to its resting state. */
+    private val homePressed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** True while the home screen shows the screensaver. */
+    private val saverOn = MutableStateFlow(false)
+    private var lastInput = SystemClock.elapsedRealtime()
+    private var swallowKey: Int? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        readExtras(intent)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        setContent { HomeScreen(homePressed, saverOn) }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                lastInput = SystemClock.elapsedRealtime()
+                while (true) {
+                    checkIdle()
+                    delay(5_000)
+                }
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saverOn.value = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /**
+     * Fire OS only lets Amazon's Ambient mode be the system screensaver, so the launcher has its own:
+     * while it is open it keeps the screen on (Ambient does not appear) and shows the screensaver after
+     * the chosen minutes. Once the Fire TV sleep time has passed it lets go, and the Fire Stick sleeps.
+     */
+    private fun checkIdle() {
+        val idle = SystemClock.elapsedRealtime() - lastInput
+        val saverAfter = LauncherPrefs.get(this).saverAfter.value.minutes
+        if (saverAfter != null && idle >= saverAfter * 60_000L) saverOn.value = true
+
+        val sleepAfter = Settings.Secure.getLong(contentResolver, "sleep_timeout", DEFAULT_SLEEP_MS).takeIf { it > 0 } ?: DEFAULT_SLEEP_MS
+        if (idle < sleepAfter) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastInput = SystemClock.elapsedRealtime()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Any button just wakes the home screen up; it does not also act on what has focus,
+        // so its release is swallowed too.
+        if (saverOn.value && event.action == KeyEvent.ACTION_DOWN) {
+            saverOn.value = false
+            swallowKey = event.keyCode
+            return true
+        }
+        if (swallowKey == event.keyCode) {
+            if (event.action == KeyEvent.ACTION_UP) swallowKey = null
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readExtras(intent)
+        lastInput = SystemClock.elapsedRealtime()
+        saverOn.value = false
+        homePressed.tryEmit(Unit)
+    }
+
+    /** The Windows app opens the launcher with the HDMI input the Fire Stick is on (read over HDMI-CEC). */
+    private fun readExtras(intent: Intent?) {
+        val hdmi = intent?.getIntExtra(EXTRA_FIRE_TV_HDMI, 0) ?: 0
+        if (hdmi in 1..9) LauncherPrefs.get(this).fireTvHdmi = hdmi
+    }
+
+    private companion object {
+        const val EXTRA_FIRE_TV_HDMI = "fire_tv_hdmi"
+
+        /** Fire OS default sleep time (20 minutes) when the setting cannot be read. */
+        const val DEFAULT_SLEEP_MS = 20 * 60_000L
+    }
+}

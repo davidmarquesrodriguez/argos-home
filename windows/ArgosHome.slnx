@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ArgosHome.Core/ArgosHome.Core.csproj" />
+    <Project Path="src/ArgosHome.Windows/ArgosHome.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ArgosHome.Core.Tests/ArgosHome.Core.Tests.csproj" />
+  </Folder>
+</Solution>

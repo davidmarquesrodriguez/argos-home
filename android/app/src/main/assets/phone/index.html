@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Argos Home</title>
+<style>
+/* Served by the launcher on the home network. No external fonts or scripts: it must work offline. */
+:root{
+  --page:#0a0a0c; --surface:#121215; --raised:#1a1a1f; --line:#26262d;
+  --ink:#f4f4f5; --muted:#8d8d97; --accent:#9fb8ff; --accent-ink:#0d1430; --danger:#ff7a7a;
+  --display:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--ink);font-family:var(--body)}
+body{display:flex;flex-direction:column;min-height:100dvh;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+[hidden]{display:none!important}
+
+.pin{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:28px 24px}
+.pin h2{font-family:var(--display);font-weight:400;font-size:1.35rem;margin:0;text-align:center;text-wrap:balance}
+.pin p{margin:-12px 0 0;color:var(--muted);font-size:.88rem;text-align:center}
+.dots{display:flex;gap:12px}
+.dots span{width:46px;height:56px;border-radius:12px;background:var(--raised);border:1px solid var(--line);display:grid;place-items:center;font-size:1.5rem}
+.dots span.on{border-color:var(--accent)}
+.dots.bad{animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.err{color:var(--danger);font-size:.85rem;min-height:1.2em;margin-top:-10px;text-align:center}
+.pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px}
+.pad button{height:60px;border-radius:50%;border:0;background:var(--raised);color:var(--ink);font:400 1.4rem var(--display);cursor:pointer}
+.pad button:active{background:var(--accent);color:var(--accent-ink)}
+.pad .empty{visibility:hidden}
+
+.app{flex:1;display:flex;flex-direction:column;min-height:0;height:100dvh}
+.head{padding:calc(14px + env(safe-area-inset-top)) 20px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
+.head h2{font-family:var(--display);font-weight:500;font-size:1.1rem;margin:0}
+.head h2 span{background:linear-gradient(90deg,#0AABE3,#3ADAFD);-webkit-background-clip:text;background-clip:text;color:transparent}
+.status{font-size:.78rem;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.status i{width:7px;height:7px;border-radius:50%;background:#6fd39a;box-shadow:0 0 8px #6fd39a}
+.status.off i{background:var(--danger);box-shadow:none}
+.content{flex:1;overflow-y:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:18px;min-height:0}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--surface);padding-bottom:max(6px,env(safe-area-inset-bottom))}
+.tabs button{border:0;background:none;color:var(--muted);font:500 .75rem var(--body);padding:10px 0 8px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer}
+.tabs svg{width:22px;height:22px}
+.tabs button[aria-selected="true"]{color:var(--accent)}
+
+h3{font-family:var(--display);font-weight:500;font-size:1rem;margin:0}
+.sub{color:var(--muted);font-size:.83rem;margin:4px 0 0;line-height:1.5}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:0;border-radius:99px;background:var(--accent);color:var(--accent-ink);font:600 .88rem var(--body);padding:11px 18px;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.danger{background:var(--danger);color:#2a0606}
+.btn:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ph{position:relative;border:0;padding:0;background:none;color:var(--ink);cursor:pointer;text-align:left;font:inherit}
+.ph .img{display:block;aspect-ratio:1;border-radius:10px;background-size:cover;background-position:center;background-color:var(--raised)}
+.ph .d{display:block;font-size:.72rem;color:var(--muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph .chk{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);display:none;place-items:center;font-size:.75rem;color:var(--accent-ink)}
+.selecting .ph .chk{display:grid}
+.ph.sel .chk{background:var(--accent);border-color:var(--accent)}
+.ph.sel .img{outline:2px solid var(--accent);outline-offset:2px}
+.busy{font-size:.83rem;color:var(--accent)}
+
+.list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--raised)}
+.item:last-child{border-bottom:0}
+.ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font:500 .85rem var(--display);background:#26262d;flex:none;overflow:hidden}
+.ico img{width:100%;height:100%;object-fit:cover}
+.item .name{flex:1;min-width:0;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;font-size:.8rem}
+.mini:disabled{opacity:.25;cursor:default}
+
+.field{display:flex;flex-direction:column;gap:8px}
+.field .lbl{font-size:.88rem}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:3px}
+.seg button{border:0;background:transparent;color:var(--muted);font:500 .83rem var(--body);padding:9px 4px;border-radius:9px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#111}
+.sw{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0}
+.sw span{font-size:.92rem}
+.toggle{width:50px;height:30px;border-radius:99px;border:0;background:#33333b;position:relative;cursor:pointer;flex:none;transition:background .2s}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+.toggle[aria-checked="true"]{background:var(--accent)}
+.toggle[aria-checked="true"]::after{transform:translateX(20px)}
+.card{background:var(--raised);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.wx{display:flex;align-items:center;gap:12px}
+.wx b{font-family:var(--display);font-weight:300;font-size:2rem}
+.search{width:100%;background:var(--raised);border:1px solid var(--line);border-radius:12px;color:var(--ink);font:400 1rem var(--body);padding:12px 14px}
+.res button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:var(--raised);color:var(--ink);font:400 .92rem var(--body);padding:12px 14px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.res button:last-child{border-bottom:0}
+.res button small{color:var(--muted);text-align:right}
+
+.selbar{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:10px 20px;border-top:1px solid var(--line);background:var(--surface)}
+.sheetbg{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;z-index:5}
+.sheet{width:100%;background:var(--raised);border-radius:22px 22px 0 0;padding:20px 20px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-height:80dvh;overflow-y:auto}
+.sheet h3{font-size:1.1rem}
+.toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#111;font:500 .83rem var(--body);padding:9px 16px;border-radius:99px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap;z-index:6}
+.toast.show{opacity:1}
+.toast.bad{background:var(--danger);color:#2a0606}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="pin" id="pin" hidden>
+  <h2>Escribe el PIN que ves en la tele</h2>
+  <p>Aparece junto al código QR</p>
+  <div class="dots" id="dots"><span></span><span></span><span></span><span></span></div>
+  <div class="err" id="err" role="alert"></div>
+  <div class="pad" id="pad"></div>
+</div>
+
+<div class="app" id="app" hidden>
+  <div class="head">
+    <h2>argos <span>home</span></h2>
+    <span class="status" id="status"><i></i><span>Conectado a la tele</span></span>
+  </div>
+
+  <div class="content" id="tab-fotos">
+    <div>
+      <h3>Fotos en la tele</h3>
+      <p class="sub" id="summary"></p>
+    </div>
+    <div class="row" id="photoactions">
+      <button class="btn" id="add">＋ Añadir fotos</button>
+      <button class="btn ghost" id="selbtn">Seleccionar</button>
+    </div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div class="busy" id="busy" hidden></div>
+    <div class="grid" id="grid"></div>
+    <p class="sub" id="emptynote" hidden>No hay fotos. La tele muestra paisajes dibujados a pantalla completa.</p>
+  </div>
+
+  <div class="content" id="tab-inicio" hidden>
+    <div>
+      <h3>Favoritas</h3>
+      <p class="sub">Aparecen abajo en la pantalla de inicio, en este orden. Máximo 7.</p>
+    </div>
+    <div class="list" id="favs"></div>
+    <div><button class="btn ghost" id="addapp">＋ Añadir app</button></div>
+    <div class="field"><span class="lbl">Estilo de las fotos</span><div class="seg" data-key="style"><button data-v="Polaroid">Polaroids</button><button data-v="Full">Pantalla completa</button></div></div>
+    <div class="field"><span class="lbl">Cambiar foto cada</span><div class="seg" data-key="every"><button data-v="Seconds20">20 s</button><button data-v="Minute1">1 min</button><button data-v="Minutes5">5 min</button></div></div>
+    <div class="field"><span class="lbl">Salvapantallas</span><div class="seg" data-key="saver"><button data-v="Minutes5">5 min</button><button data-v="Minutes15">15 min</button><button data-v="Never">Nunca</button></div></div>
+    <div class="field"><span class="lbl">Lo que suena</span><div class="seg" data-key="nowPlaying"><button data-v="Minimal">Mínimo</button><button data-v="Card">Tarjeta</button><button data-v="Hidden">Oculto</button></div></div>
+    <div class="field" id="vpnfield" hidden><span class="lbl">App de la VPN</span><p class="sub" style="margin:0 0 6px">El escudo de la tele abre esta app.</p><div class="seg" id="vpnseg"></div></div>
+    <div class="sw"><span>Fecha en las fotos</span><button class="toggle" role="switch" data-key="showDate" aria-label="Fecha en las fotos"></button></div>
+    <p class="sub">Sin fotos tuyas, la tele muestra paisajes dibujados a pantalla completa.</p>
+  </div>
+
+  <div class="content" id="tab-tiempo" hidden>
+    <div class="sw"><span>Mostrar el tiempo en la tele</span><button class="toggle" role="switch" data-key="weather" aria-label="Mostrar el tiempo"></button></div>
+    <div class="sw"><span>Detectar ubicación automáticamente</span><button class="toggle" role="switch" id="auto" aria-label="Detectar ubicación automáticamente"></button></div>
+    <div class="card" id="wxcard"></div>
+    <div class="field" id="searchbox" hidden>
+      <label class="lbl" for="city">Buscar ciudad</label>
+      <input class="search" id="city" type="search" placeholder="Escribe una ciudad" autocomplete="off" enterkeyhint="search">
+      <div class="list res" id="results" hidden></div>
+    </div>
+    <p class="sub">La ubicación automática se calcula con la conexión a internet de casa y a veces se equivoca de ciudad. Si pasa, elígela a mano.</p>
+    <p class="sub">Con una VPN activa no se detecta, porque saldría la ciudad del servidor de la VPN: se espera a que la apagues. Una ciudad elegida a mano se usa siempre.</p>
+  </div>
+
+  <div class="selbar" id="selbar" hidden>
+    <button class="btn ghost" id="selcancel">Cancelar</button>
+    <button class="btn danger" id="seldel" disabled>Eliminar (0)</button>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="fotos" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg>Fotos</button>
+    <button role="tab" data-tab="inicio" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>Inicio</button>
+    <button role="tab" data-tab="tiempo" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7 19h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 2A3 3 0 0 0 7 19z"/></svg>El tiempo</button>
+  </nav>
+</div>
+
+<div class="sheetbg" id="sheetbg" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(function(){
+  "use strict";
+  const $=s=>document.querySelector(s);
+  const MONTHS=["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+  const fmtDate=iso=>{if(!iso)return "Sin fecha";const [y,m,d]=iso.split("-").map(Number);return d+" "+MONTHS[m-1]+" "+y};
+  const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(1).replace(".",",")+" GB":(b/1048576).toFixed(1).replace(".",",")+" MB";
+  const esc=s=>String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+  let S=null;
+
+  let tt;function toast(m,bad){const t=$("#toast");t.textContent=(bad?"":"✓ ")+(m||"Enviado a la tele");t.classList.toggle("bad",!!bad);t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),1800)}
+
+  /* ---------- API ---------- */
+  async function call(method,path,body,headers){
+    let r;
+    try{r=await fetch(path,{method,headers:Object.assign(body&&!(body instanceof Blob)?{"Content-Type":"application/json"}:{},headers||{}),body:body instanceof Blob?body:body?JSON.stringify(body):undefined,credentials:"same-origin"})}
+    catch(e){offline();throw new Error("No llego a la tele. ¿Sigue abierta la pantalla del QR?")}
+    const data=await r.json().catch(()=>({}));
+    if(r.status===401&&path!=="/api/login"){showPin();throw new Error(data.error||"Escribe el PIN")}
+    if(!r.ok){const e=new Error(data.error||"Algo ha fallado");e.status=r.status;throw e}
+    $("#status").classList.remove("off");$("#status span").textContent="Conectado a la tele";
+    return data;
+  }
+  function offline(){$("#status").classList.add("off");$("#status span").textContent="Sin conexión"}
+  async function refresh(){S=await call("GET","/api/state");renderAll()}
+  async function save(method,path,body){try{S=await call(method,path,body);renderAll();toast()}catch(e){toast(e.message,true)}}
+
+  /* ---------- PIN ---------- */
+  let entered="";
+  ["1","2","3","4","5","6","7","8","9","","0","⌫"].forEach(k=>{
+    const b=document.createElement("button");b.textContent=k;
+    if(!k){b.className="empty";b.tabIndex=-1;b.setAttribute("aria-hidden","true")}
+    else b.setAttribute("aria-label",k==="⌫"?"Borrar":k);
+    b.addEventListener("click",()=>pinKey(k));$("#pad").append(b);
+  });
+  function drawDots(){[...$("#dots").children].forEach((s,i)=>{s.textContent=entered[i]?"•":"";s.classList.toggle("on",i===entered.length)})}
+  async function pinKey(k){
+    if(!k)return;
+    if(k==="⌫"){entered=entered.slice(0,-1);drawDots();return}
+    if(entered.length>=4)return;
+    entered+=k;$("#err").textContent="";drawDots();
+    if(entered.length<4)return;
+    try{await call("POST","/api/login",{pin:entered});entered="";await refresh();showApp()}
+    catch(e){const d=$("#dots");d.classList.remove("bad");void d.offsetWidth;d.classList.add("bad");$("#err").textContent=e.message;setTimeout(()=>{entered="";drawDots()},350)}
+  }
+  document.addEventListener("keydown",e=>{if(!$("#pin").hidden){if(/^[0-9]$/.test(e.key))pinKey(e.key);else if(e.key==="Backspace")pinKey("⌫")}});
+  function showPin(){$("#app").hidden=true;$("#pin").hidden=false;entered="";drawDots()}
+  function showApp(){$("#pin").hidden=true;$("#app").hidden=false}
+
+  /* ---------- tabs ---------- */
+  document.querySelectorAll(".tabs button").forEach(b=>b.addEventListener("click",()=>{
+    if(selecting)exitSelect();
+    document.querySelectorAll(".tabs button").forEach(x=>x.setAttribute("aria-selected",x===b?"true":"false"));
+    ["fotos","inicio","tiempo"].forEach(t=>$("#tab-"+t).hidden=t!==b.dataset.tab);
+  }));
+
+  /* ---------- photos ---------- */
+  let selecting=false;const selected=new Set();
+  function renderPhotos(){
+    const photos=S.photos,total=photos.reduce((s,p)=>s+p.bytes,0);
+    $("#summary").textContent=photos.length+(photos.length===1?" foto":" fotos")+" · "+fmtSize(total)+" · quedan "+fmtSize(S.freeBytes);
+    $("#emptynote").hidden=photos.length>0;
+    $("#selbtn").disabled=!photos.length;
+    const grid=$("#grid");grid.classList.toggle("selecting",selecting);
+    grid.replaceChildren(...photos.map(p=>{
+      const b=document.createElement("button");b.className="ph"+(selected.has(p.id)?" sel":"");
+      b.setAttribute("aria-label","Foto del "+fmtDate(p.date));
+      b.innerHTML=`<span class="img" style="background-image:url('/photos/${encodeURIComponent(p.id)}/thumb')"></span><span class="chk">✓</span><span class="d">${esc(fmtDate(p.date))}</span>`;
+      b.addEventListener("click",()=>{if(!selecting)return;selected.has(p.id)?selected.delete(p.id):selected.add(p.id);renderPhotos()});
+      return b;
+    }));
+    $("#seldel").textContent="Eliminar ("+selected.size+")";$("#seldel").disabled=!selected.size;
+  }
+  function enterSelect(){selecting=true;$("#selbar").hidden=false;$("#photoactions").hidden=true;renderPhotos()}
+  function exitSelect(){selecting=false;selected.clear();$("#selbar").hidden=true;$("#photoactions").hidden=false;renderPhotos()}
+  $("#selbtn").addEventListener("click",enterSelect);
+  $("#selcancel").addEventListener("click",exitSelect);
+  $("#seldel").addEventListener("click",()=>{
+    const n=selected.size;
+    openSheet(`<h3>¿Eliminar ${n} ${n===1?"foto":"fotos"} de la tele?</h3><p class="sub">Se borran del Fire Stick. Las originales de tu móvil no se tocan.</p><div class="row"><button class="btn danger" data-act="del">Eliminar</button><button class="btn ghost" data-act="close">Cancelar</button></div>`,async act=>{
+      closeSheet();
+      if(act!=="del")return;
+      try{await call("POST","/api/photos/delete",{ids:[...selected]});exitSelect();await refresh();toast(n+(n===1?" foto eliminada":" fotos eliminadas"))}catch(e){toast(e.message,true)}
+    });
+  });
+
+  /* Date the photo was taken, from its EXIF data (DateTimeOriginal, or DateTime). */
+  async function exifDate(file){
+    try{
+      const buf=await file.slice(0,262144).arrayBuffer(),v=new DataView(buf);
+      if(v.byteLength<4||v.getUint16(0)!==0xFFD8)return null;
+      let o=2;
+      while(o+10<v.byteLength){
+        const m=v.getUint16(o),len=v.getUint16(o+2);
+        if((m&0xFF00)!==0xFF00)break;
+        if(m===0xFFE1&&v.getUint32(o+4)===0x45786966){
+          const t=o+10,le=v.getUint16(t)===0x4949,u16=p=>v.getUint16(p,le),u32=p=>v.getUint32(p,le);
+          const find=(ifd,tag)=>{const n=u16(t+ifd);for(let i=0;i<n;i++){const e=t+ifd+2+i*12;if(u16(e)===tag)return e}return -1};
+          const str=e=>{const off=u32(e+8);let s="";for(let i=0;i<19;i++)s+=String.fromCharCode(v.getUint8(t+off+i));return s};
+          const ifd0=u32(t+4);let raw=null;
+          const ex=find(ifd0,0x8769);if(ex>=0){const e2=find(u32(ex+8),0x9003);if(e2>=0)raw=str(e2)}
+          if(!raw){const e3=find(ifd0,0x0132);if(e3>=0)raw=str(e3)}
+          if(raw){const [Y,M,D]=raw.slice(0,10).split(":").map(Number);if(Y>1900&&M>=1&&M<=12&&D>=1&&D<=31)return Y+"-"+String(M).padStart(2,"0")+"-"+String(D).padStart(2,"0")}
+          return null;
+        }
+        o+=2+len;
+      }
+    }catch(e){}
+    return null;
+  }
+  const isoDay=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  function loadImage(url){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url})}
+  /* The phone does the heavy work: the TV gets a 1920 px JPEG. Drawing to a canvas also drops the EXIF data (location included). */
+  async function prepare(f){
+    const url=URL.createObjectURL(f);
+    try{
+      const img=await loadImage(url);
+      const scale=Math.min(1,1920/Math.max(img.naturalWidth,img.naturalHeight));
+      const c=document.createElement("canvas");c.width=Math.round(img.naturalWidth*scale);c.height=Math.round(img.naturalHeight*scale);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.86));
+      return blob?{blob,date:(await exifDate(f))||isoDay(new Date(f.lastModified))}:null;
+    }catch(e){return null}finally{URL.revokeObjectURL(url)}
+  }
+  $("#add").addEventListener("click",()=>$("#file").click());
+  $("#file").addEventListener("change",async e=>{
+    const files=[...e.target.files].filter(f=>f.type.startsWith("image/"));e.target.value="";
+    if(!files.length)return;
+    const busy=$("#busy");busy.hidden=false;$("#add").disabled=true;
+    let sent=0,failed=0;
+    for(let i=0;i<files.length;i++){
+      busy.textContent="Preparando y enviando "+(i+1)+" de "+files.length+"…";
+      const p=await prepare(files[i]);
+      if(!p){failed++;continue}
+      try{await call("POST","/api/photos",p.blob,{"Content-Type":"image/jpeg","X-Photo-Date":p.date});sent++}
+      catch(err){failed++;if(err.status!==400&&err.status!==413){toast(err.message,true);break}}
+    }
+    busy.hidden=true;$("#add").disabled=false;
+    await refresh().catch(()=>{});
+    if(sent)toast(sent+(sent===1?" foto enviada a la tele":" fotos enviadas a la tele"));
+    if(failed)setTimeout(()=>toast(failed+(failed===1?" foto no se ha podido enviar":" fotos no se han podido enviar"),true),sent?1900:0);
+  });
+
+  /* ---------- home settings ---------- */
+  const label=pkg=>(S.apps.find(a=>a.package===pkg)||{label:pkg}).label;
+  const icon=pkg=>`<span class="ico"><img src="/apps/icon?pkg=${encodeURIComponent(pkg)}" alt=""></span>`;
+  function renderFavs(){
+    const favs=S.favorites,list=$("#favs");
+    list.replaceChildren(...favs.map((pkg,i)=>{
+      const d=document.createElement("div");d.className="item";
+      d.innerHTML=`${icon(pkg)}<span class="name">${esc(label(pkg))}</span>
+        <button class="mini" data-a="up" aria-label="Subir" ${i===0?"disabled":""}>▲</button>
+        <button class="mini" data-a="down" aria-label="Bajar" ${i===favs.length-1?"disabled":""}>▼</button>
+        <button class="mini" data-a="rm" aria-label="Quitar">✕</button>`;
+      d.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+        const next=favs.slice(),a=b.dataset.a;
+        if(a==="rm")next.splice(i,1);else{const j=a==="up"?i-1:i+1;[next[i],next[j]]=[next[j],next[i]]}
+        save("PUT","/api/favorites",{packages:next});
+      }));
+      return d;
+    }));
+    if(!favs.length){const e=document.createElement("div");e.className="item";e.innerHTML=`<span class="name sub">No hay favoritas</span>`;list.append(e)}
+    $("#addapp").disabled=favs.length>=7;
+  }
+  $("#addapp").addEventListener("click",()=>{
+    const avail=S.apps.filter(a=>!S.favorites.includes(a.package));
+    openSheet(`<h3>Añadir app a favoritas</h3><p class="sub">Apps instaladas en el Fire Stick</p><div class="list">${avail.map(a=>`<div class="item">${icon(a.package)}<span class="name">${esc(a.label)}</span><button class="mini" data-act="add:${esc(a.package)}" aria-label="Añadir ${esc(a.label)}">＋</button></div>`).join("")}</div><button class="btn ghost" data-act="close">Cerrar</button>`,act=>{
+      closeSheet();
+      if(act.startsWith("add:"))save("PUT","/api/favorites",{packages:S.favorites.concat(act.slice(4))});
+    });
+  });
+  function renderVpn(){
+    const apps=S.vpnApps||[];
+    $("#vpnfield").hidden=apps.length<2;
+    $("#vpnseg").replaceChildren(...apps.map(a=>{
+      const b=document.createElement("button");b.textContent=a.label;b.setAttribute("aria-pressed",a.package===S.vpnApp?"true":"false");
+      b.addEventListener("click",()=>{if(a.package!==S.vpnApp)save("PUT","/api/settings",{vpnApp:a.package})});
+      return b;
+    }));
+  }
+  function renderSettings(){
+    document.querySelectorAll(".seg[data-key]").forEach(seg=>seg.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===S.settings[seg.dataset.key]?"true":"false")));
+    document.querySelectorAll(".toggle[data-key]").forEach(t=>t.setAttribute("aria-checked",S.settings[t.dataset.key]?"true":"false"));
+  }
+  document.querySelectorAll(".seg[data-key]").forEach(seg=>seg.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+    if(S.settings[seg.dataset.key]!==b.dataset.v)save("PUT","/api/settings",{[seg.dataset.key]:b.dataset.v});
+  })));
+  document.querySelectorAll(".toggle[data-key]").forEach(t=>t.addEventListener("click",()=>save("PUT","/api/settings",{[t.dataset.key]:!S.settings[t.dataset.key]})));
+
+  /* ---------- weather ---------- */
+  function renderWeather(){
+    const w=S.weather,card=$("#wxcard");
+    $("#auto").setAttribute("aria-checked",w.auto?"true":"false");
+    if(!S.settings.weather){card.innerHTML=`<p class="sub" style="margin:0">El tiempo no se muestra en la tele.</p>`;$("#searchbox").hidden=true;return}
+    const where=w.place?(w.auto?"Detectado: ":"Ciudad elegida: ")+w.place:(w.auto?"Detectando la ubicación…":"Elige una ciudad");
+    card.innerHTML=`<div class="wx"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M7 19h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 2A3 3 0 0 0 7 19z"/></svg>${w.temperature!=null?`<b>${esc(w.temperature)}°</b>`:""}<div><div>${esc(where)}</div>${w.text?`<div class="sub" style="margin:2px 0 0">${esc(w.text)}</div>`:""}</div></div>`;
+    $("#searchbox").hidden=w.auto;
+  }
+  $("#auto").addEventListener("click",()=>{
+    if(S.weather.auto){S.weather.auto=false;renderWeather();$("#city").focus()}
+    else save("PUT","/api/weather/place",{auto:true});
+  });
+  let searchTimer,searchSeq=0;
+  $("#city").addEventListener("input",()=>{
+    clearTimeout(searchTimer);
+    const q=$("#city").value.trim(),box=$("#results");
+    if(q.length<2){box.hidden=true;return}
+    searchTimer=setTimeout(async()=>{
+      const seq=++searchSeq;
+      try{
+        const {results}=await call("GET","/api/weather/search?q="+encodeURIComponent(q));
+        if(seq!==searchSeq)return;
+        box.hidden=false;
+        if(!results.length){box.innerHTML=`<div class="item"><span class="name sub">No hay resultados</span></div>`;return}
+        box.replaceChildren(...results.map(r=>{
+          const b=document.createElement("button");b.innerHTML=`<span>${esc(r.name)}</span><small>${esc(r.region)}</small>`;
+          b.addEventListener("click",()=>{$("#city").value="";box.hidden=true;save("PUT","/api/weather/place",{name:r.name,latitude:r.latitude,longitude:r.longitude})});
+          return b;
+        }));
+      }catch(e){toast(e.message,true)}
+    },350);
+  });
+
+  /* ---------- sheet ---------- */
+  let sheetCb=null;
+  function openSheet(html,cb){$("#sheet").innerHTML=html;sheetCb=cb;$("#sheetbg").hidden=false;const f=$("#sheet").querySelector("button");f&&f.focus()}
+  function closeSheet(){$("#sheetbg").hidden=true;sheetCb=null}
+  $("#sheetbg").addEventListener("click",e=>{
+    if(e.target===$("#sheetbg")){closeSheet();return}
+    const b=e.target.closest("[data-act]");if(b&&sheetCb)sheetCb(b.dataset.act);
+  });
+
+  function renderAll(){renderPhotos();renderFavs();renderSettings();renderVpn();renderWeather()}
+
+  drawDots();
+  refresh().then(showApp,()=>{if($("#app").hidden)showPin()});
+  // The weather and other changes made on the TV show up without reloading.
+  setInterval(()=>{if(!$("#app").hidden&&!selecting&&$("#sheetbg").hidden)refresh().catch(()=>{})},15000);
+})();
+</script>
+</body>
+</html>
