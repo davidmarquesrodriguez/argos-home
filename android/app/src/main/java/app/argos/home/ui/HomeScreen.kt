@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -78,7 +79,6 @@ import app.argos.home.data.Weather
 import app.argos.home.data.WeatherRepository
 import app.argos.home.data.SaverAfter
 import app.argos.home.data.SlideEvery
-import app.argos.home.media.NowPlaying
 import app.argos.home.media.NowPlayingCenter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -97,7 +97,6 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
     val every by prefs.slideEvery.collectAsState()
     val saverAfter by prefs.saverAfter.collectAsState()
     val saver by saverOn.collectAsState()
-    val nowPlaying by NowPlayingCenter.state.collectAsState()
     val photos by remember { PhotoStore.get(context) }.photos.collectAsState()
     val photoStyle by prefs.photoStyle.collectAsState()
     val showDate by prefs.showDate.collectAsState()
@@ -116,10 +115,18 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
 
     var overlay by remember { mutableStateOf(Overlay.None) }
     var editing by remember { mutableStateOf<String?>(null) }
-    var toast by remember { mutableStateOf<String?>(null) }
+    // Only written here: ToastHost is the one that reads it, so a message does not recompose the home screen.
+    val toastState = remember { mutableStateOf<String?>(null) }
+    var toast by toastState
 
-    val installed = apps.orEmpty().associateBy { it.packageName }
-    val favorites = (storedFavorites ?: LauncherPrefs.DEFAULT_FAVORITES).filter { it in installed }.take(LauncherPrefs.MAX_FAVORITES)
+    // Remembered, so the dock and the drawer are only composed again when the apps really change.
+    val installed = remember(apps) { apps.orEmpty().associateBy { it.packageName } }
+    val favorites = remember(installed, storedFavorites) {
+        (storedFavorites ?: LauncherPrefs.DEFAULT_FAVORITES).filter { it in installed }.take(LauncherPrefs.MAX_FAVORITES)
+    }
+    val dockApps = remember(installed, favorites) { favorites.mapNotNull(installed::get) }
+    // These panels cover the whole screen: what is behind them is not worth drawing.
+    val covered = overlay == Overlay.AllApps || overlay == Overlay.Pairing
 
     val firstDock = remember { FocusRequester() }
     val allAppsButton = remember { FocusRequester() }
@@ -145,12 +152,11 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
             returnFocusTo = if (request == HomeRequest.AllApps) null else firstDock
         }
     }
-    LaunchedEffect(apps != null) { if (apps != null) runCatching { firstDock.requestFocus() } }
+    LaunchedEffect(apps != null) { if (apps != null) firstDock.requestWhenReady() }
     LaunchedEffect(returnFocusTo, overlay) {
         val target = returnFocusTo ?: return@LaunchedEffect
         if (overlay == Overlay.None) {
-            delay(50)
-            runCatching { target.requestFocus() }
+            target.requestWhenReady()
             returnFocusTo = null
         }
     }
@@ -158,12 +164,6 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
         if (saver) {
             overlay = Overlay.None
             editing = null
-        }
-    }
-    LaunchedEffect(toast) {
-        if (toast != null) {
-            delay(1800)
-            toast = null
         }
     }
 
@@ -175,17 +175,17 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
         }
     }
 
-    fun launch(app: AppEntry) {
-        try {
-            context.startActivity(app.launchIntent())
-        } catch (e: ActivityNotFoundException) {
-            toast = "No se puede abrir ${app.label}"
-        } catch (e: SecurityException) {
-            toast = "No se puede abrir ${app.label}"
+    val launch: (AppEntry) -> Unit = remember(context) {
+        { app ->
+            try {
+                context.startActivity(app.launchIntent())
+            } catch (e: ActivityNotFoundException) {
+                toastState.value = "No se puede abrir ${app.label}"
+            } catch (e: SecurityException) {
+                toastState.value = "No se puede abrir ${app.label}"
+            }
         }
     }
-
-    fun saveFavorites(list: List<String>) = prefs.setFavorites(list)
 
     fun openVpnApp() {
         val pkg = vpnMonitor.appToOpen(vpnApp)
@@ -218,13 +218,13 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             // Personal photos when there are any; otherwise the drawn landscapes.
             if (photos.isNotEmpty()) {
-                PhotoBackdrop(photos, photoStyle, every.seconds, showDate, saver)
+                PhotoBackdrop(photos, photoStyle, every.seconds, showDate, saver, covered)
             } else {
                 BackgroundSlideshow(every.seconds)
             }
             // Darker at the top and bottom so the clock and the dock read on any picture.
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha }.background(
+                Modifier.fillMaxSize().graphicsLayer { alpha = if (covered) 0f else uiAlpha }.background(
                     Brush.verticalGradient(
                         0f to Color(0x73000000), 0.3f to Color.Transparent, 0.5f to Color.Transparent, 1f to Color(0x99000000),
                     ),
@@ -234,7 +234,7 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = uiAlpha }
+                    .graphicsLayer { alpha = if (covered) 0f else uiAlpha }
                     .padding(start = unit * 4.4f, end = unit * 4.4f, top = unit * 3.6f, bottom = unit * 3.4f),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -250,11 +250,11 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Dock(
-                        favorites = favorites.mapNotNull(installed::get),
+                        favorites = dockApps,
                         editing = editing,
                         firstFocus = firstDock,
                         allAppsFocus = allAppsButton,
-                        onOpen = ::launch,
+                        onOpen = launch,
                         onAllApps = { overlay = Overlay.AllApps },
                         onStartEdit = { editing = it },
                         onMove = { pkg, delta ->
@@ -263,11 +263,11 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
                             val j = i + delta
                             if (i >= 0 && j in list.indices) {
                                 list[i] = list[j].also { list[j] = list[i] }
-                                saveFavorites(list)
+                                prefs.setFavorites(list)
                             }
                         },
                         onRemove = { pkg ->
-                            saveFavorites(favorites - pkg)
+                            prefs.setFavorites(favorites - pkg)
                             editing = null
                             returnFocusTo = firstDock
                             toast = "${installed[pkg]?.label ?: "App"} quitada de favoritas"
@@ -275,8 +275,7 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
                         onEndEdit = { editing = null },
                     )
                     Spacer(Modifier.weight(1f))
-                    val np = nowPlaying
-                    if (np != null && look != NowPlayingLook.Hidden) NowPlayingWidget(np, look, visible = !saver && overlay != Overlay.AllApps && overlay != Overlay.Pairing)
+                    if (look != NowPlayingLook.Hidden) NowPlayingSlot(look, visible = !saver && !covered)
                 }
             }
 
@@ -295,15 +294,15 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
                 AllAppsDrawer(
                     apps = apps.orEmpty(),
                     favorites = favorites,
-                    onOpen = ::launch,
+                    onOpen = launch,
                     onToggleFavorite = { app ->
                         if (app.packageName in favorites) {
-                            saveFavorites(favorites - app.packageName)
+                            prefs.setFavorites(favorites - app.packageName)
                             toast = "${app.label} quitada de favoritas"
                         } else if (favorites.size >= LauncherPrefs.MAX_FAVORITES) {
                             toast = "Máximo ${LauncherPrefs.MAX_FAVORITES} favoritas"
                         } else {
-                            saveFavorites(favorites + app.packageName)
+                            prefs.setFavorites(favorites + app.packageName)
                             toast = "${app.label} añadida a favoritas"
                         }
                     },
@@ -343,13 +342,34 @@ fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
                 enter = fadeIn(tween(800)),
                 exit = fadeOut(tween(400)),
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = unit * 4f, bottom = unit * 3.4f),
-            ) { SaverClock(nowPlaying, weather.takeIf { weatherOn }) }
+            ) { SaverClock(weather.takeIf { weatherOn }) }
 
-            AnimatedVisibility(toast != null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = unit * 12f)) {
-                Pill(toast.orEmpty())
-            }
+            ToastHost(toastState, Modifier.align(Alignment.BottomCenter).padding(bottom = unit * 12f))
         }
     }
+}
+
+/** Reads what is playing on its own: a change of song does not touch the rest of the home screen. */
+@Composable
+private fun NowPlayingSlot(look: NowPlayingLook, visible: Boolean) {
+    val nowPlaying by NowPlayingCenter.state.collectAsState()
+    nowPlaying?.let { NowPlayingWidget(it, look, visible) }
+}
+
+/** A short message that goes away by itself. */
+@Composable
+private fun ToastHost(toast: MutableState<String?>, modifier: Modifier) {
+    val text = toast.value
+    // Kept while it fades out, when the message is already gone.
+    var last by remember { mutableStateOf("") }
+    LaunchedEffect(text) {
+        if (text != null) {
+            last = text
+            delay(1800)
+            toast.value = null
+        }
+    }
+    AnimatedVisibility(text != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier) { Pill(text ?: last) }
 }
 
 const val AMAZON_HOME = "com.amazon.tv.launcher"
@@ -400,7 +420,8 @@ private fun ClockBlock(weather: Weather?) {
 
 /** Screensaver corner: a small clock (and the temperature) and, below it, what is playing. */
 @Composable
-private fun SaverClock(nowPlaying: NowPlaying?, weather: Weather?) {
+private fun SaverClock(weather: Weather?) {
+    val nowPlaying by NowPlayingCenter.state.collectAsState()
     val now by rememberNow()
     val unit = u
     val shadow = Shadow(Color(0x99000000), blurRadius = 16f)
@@ -409,10 +430,10 @@ private fun SaverClock(nowPlaying: NowPlaying?, weather: Weather?) {
             formatTime(now) + (weather?.let { " · ${it.temperature}°" } ?: ""),
             style = TextStyle(color = Palette.Ink, fontSize = uSp(3.6f), fontWeight = FontWeight.ExtraLight, fontFamily = Sans, shadow = shadow),
         )
-        if (nowPlaying != null) {
+        nowPlaying?.let { np ->
             Spacer(Modifier.height(unit * 0.6f))
             BasicText(
-                "♪ " + listOfNotNull(nowPlaying.title, nowPlaying.artist).joinToString(" · "),
+                "♪ " + listOfNotNull(np.title, np.artist).joinToString(" · "),
                 maxLines = 1,
                 style = TextStyle(color = Palette.Ink.copy(alpha = 0.85f), fontSize = uSp(1.1f), fontFamily = Sans, shadow = shadow),
             )
@@ -498,14 +519,10 @@ private fun AllAppsDrawer(
 ) {
     val unit = u
     val first = remember { FocusRequester() }
-    LaunchedEffect(apps.isNotEmpty()) {
-        if (apps.isNotEmpty()) {
-            delay(30)
-            runCatching { first.requestFocus() }
-        }
-    }
+    LaunchedEffect(apps.isNotEmpty()) { if (apps.isNotEmpty()) first.requestWhenReady() }
     Column(
         Modifier
+            .trapFocus()
             .fillMaxSize()
             .background(Palette.Scrim)
             .padding(horizontal = unit * 6f, vertical = unit * 4.4f),
@@ -573,9 +590,10 @@ private fun SettingsSheet(
 ) {
     val unit = u
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { first.requestWhenReady() }
     Column(
         modifier
+            .trapFocus()
             .fillMaxHeight()
             .width(unit * 32f)
             .background(Palette.Panel)

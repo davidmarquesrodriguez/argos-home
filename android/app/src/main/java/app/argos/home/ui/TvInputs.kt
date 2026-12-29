@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import app.argos.home.data.TvInput
 import app.argos.home.data.VpnState
-import kotlinx.coroutines.delay
 
 private val CYAN = Color(0xFF3ADAFD)
 
@@ -72,15 +71,11 @@ fun InputsRail(fireTvHdmi: Int, onChoose: (TvInput) -> Unit, modifier: Modifier 
 
     BackHandler(enabled = open) { close() }
     LaunchedEffect(open) {
-        if (open) {
-            delay(30)
-            runCatching { first.requestFocus() }
-        }
+        if (open) first.requestWhenReady()
     }
     LaunchedEffect(returnToDots, open) {
         if (returnToDots && !open) {
-            delay(30)
-            runCatching { dots.requestFocus() }
+            dots.requestWhenReady()
             returnToDots = false
         }
     }
@@ -121,6 +116,7 @@ fun InputsRail(fireTvHdmi: Int, onChoose: (TvInput) -> Unit, modifier: Modifier 
         AnimatedVisibility(open, enter = fadeIn(tween(180)) + expandHorizontally(tween(220)), exit = fadeOut(tween(120))) {
             Column(
                 Modifier
+                    .trapFocus()
                     .width(unit * 21f)
                     .clip(RoundedCornerShape(unit * 1.3f))
                     .background(Color(0xCC14161E))

@@ -115,7 +115,7 @@ private class Dropped(val id: Long, val image: ImageBitmap, val caption: String,
  * most four, over the same photo blurred. Full screen: the photos cross-fade with a slow drift.
  */
 @Composable
-fun PhotoBackdrop(photos: List<Photo>, style: PhotoStyle, everySeconds: Int, showDate: Boolean, saver: Boolean) {
+fun PhotoBackdrop(photos: List<Photo>, style: PhotoStyle, everySeconds: Int, showDate: Boolean, saver: Boolean, covered: Boolean) {
     val context = LocalContext.current
     val store = remember { PhotoStore.get(context) }
     var index by remember { mutableStateOf(0) }
@@ -131,7 +131,7 @@ fun PhotoBackdrop(photos: List<Photo>, style: PhotoStyle, everySeconds: Int, sho
 
     when (style) {
         PhotoStyle.Full -> FullScreenPhoto(current, store)
-        PhotoStyle.Polaroid -> PolaroidPile(current, store, showDate, saver)
+        PhotoStyle.Polaroid -> PolaroidPile(current, store, showDate, saver, covered)
     }
 }
 
@@ -148,7 +148,7 @@ private fun FullScreenPhoto(photo: Photo, store: PhotoStore) {
 }
 
 @Composable
-private fun PolaroidPile(photo: Photo, store: PhotoStore, showDate: Boolean, saver: Boolean) {
+private fun PolaroidPile(photo: Photo, store: PhotoStore, showDate: Boolean, saver: Boolean, covered: Boolean) {
     val pile = remember { mutableStateListOf<Dropped>() }
     var blurred by remember { mutableStateOf<ImageBitmap?>(null) }
 
@@ -190,6 +190,8 @@ private fun PolaroidPile(photo: Photo, store: PhotoStore, showDate: Boolean, sav
                 .padding(top = unit * 9f, end = unit * 7f)
                 .size(unit * 40f, unit * 36f)
                 .graphicsLayer {
+                    // Behind a full-screen panel only the blurred background is drawn.
+                    alpha = if (covered) 0f else 1f
                     translationX = -shift * (unit * 23f).toPx()
                     translationY = shift * (unit * 1f).toPx()
                     val s = 1f + 0.25f * shift

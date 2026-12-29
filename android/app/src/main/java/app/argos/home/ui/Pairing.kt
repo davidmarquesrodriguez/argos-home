@@ -76,11 +76,11 @@ fun PairingScreen(onClose: () -> Unit) {
     LaunchedEffect(address) { qr = address?.let { withContext(Dispatchers.Default) { qrCode(it) } } }
 
     val close = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { close.requestFocus() } }
+    LaunchedEffect(Unit) { close.requestWhenReady() }
 
     ScreenUnits {
         val unit = u
-        Box(Modifier.fillMaxSize().background(Color(0xEB08080A)), contentAlignment = Alignment.Center) {
+        Box(Modifier.trapFocus().fillMaxSize().background(Color(0xEB08080A)), contentAlignment = Alignment.Center) {
             Row(Modifier.widthIn(max = unit * 72f), horizontalArrangement = Arrangement.spacedBy(unit * 4.4f), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(unit * 24f).clip(RoundedCornerShape(unit * 1.6f)).background(Color.White).padding(unit * 1.6f),
