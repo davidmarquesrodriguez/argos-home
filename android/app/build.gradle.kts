@@ -7,8 +7,8 @@ plugins {
 }
 
 // Bump both on every release. The Windows app never installs a lower versionCode over a higher one.
-val launcherVersionCode = 6
-val launcherVersionName = "0.3.1"
+val launcherVersionCode = 7
+val launcherVersionName = "0.4.0"
 
 android {
     namespace = "app.argos.home"
