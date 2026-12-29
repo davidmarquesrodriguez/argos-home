@@ -24,6 +24,7 @@ public class LauncherServiceTests
             .On($"-s {Serial} shell settings get secure enabled_notification_listeners", listeners + "\n")
             .On($"-s {Serial} install -r C:\\temp\\argos-home.apk", "Performing Streamed Install\nSuccess\n")
             .On($"-s {Serial} shell cmd notification allow_listener {LauncherService.MediaListenerComponent}", "")
+            .On($"-s {Serial} shell cmd package compile -m speed -f app.argos.home", "Success\n")
             .On($"-s {Serial} shell settings put secure accessibility_enabled 1", "")
             .On($"-s {Serial} shell dumpsys hdmi_control", "    mDeviceInfo: CEC: logical_address: 0x04 device_type: 4 vendor_id: 3303 display_name: Fire TV power_status: 0 physical_address: 0x4000 port_id: 0\n")
             .On($"-s {Serial} shell am start -n app.argos.home/.MainActivity --ei fire_tv_hdmi 4", "");
@@ -51,6 +52,30 @@ public class LauncherServiceTests
         Assert.Contains($"-s {Serial} shell cmd notification allow_listener {LauncherService.MediaListenerComponent}", runner.Calls);
         Assert.Contains($"-s {Serial} shell settings put secure enabled_accessibility_services '{Home}'", runner.Calls);
         Assert.Contains($"-s {Serial} shell am start -n app.argos.home/.MainActivity --ei fire_tv_hdmi 4", runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_launcher_is_compiled_after_installing_and_before_opening()
+    {
+        var runner = Device("versionCode=1\n");
+
+        var result = await RunAsync(job => Service(runner).InstallAsync(Serial, job));
+
+        var compile = runner.Calls.IndexOf($"-s {Serial} shell cmd package compile -m speed -f app.argos.home");
+        Assert.True(compile > runner.Calls.FindIndex(c => c.Contains(" install ")));
+        Assert.True(compile < runner.Calls.FindIndex(c => c.Contains("am start")));
+        Assert.DoesNotContain(result.Lines, l => l.Kind == LogKind.Warning);
+    }
+
+    [Fact]
+    public async Task A_failed_compilation_does_not_fail_the_install()
+    {
+        var runner = Device("versionCode=1\n").OnFirst($"-s {Serial} shell cmd package compile -m speed -f app.argos.home", "Failure: package not found");
+
+        var result = await RunAsync(job => Service(runner).InstallAsync(Serial, job));
+
+        Assert.Equal(JobState.Done, result.State);
+        Assert.Contains(result.Lines, l => l.Kind == LogKind.Warning);
     }
 
     [Fact]

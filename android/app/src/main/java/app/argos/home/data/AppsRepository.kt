@@ -65,7 +65,8 @@ class AppsRepository private constructor(private val context: Context) {
         // TV apps first (LEANBACK_LAUNCHER); phone apps only when they are not part of the system.
         val tv = query(pm, Intent.CATEGORY_LEANBACK_LAUNCHER)
         val phone = query(pm, Intent.CATEGORY_LAUNCHER).filter { !it.isSystem() || it.activityInfo.packageName in SYSTEM_SHOWN }
-        val iconSize = (96 * context.resources.displayMetrics.density).toInt().coerceAtMost(192)
+        // A focused icon covers about 4.5 % of the screen width: 86 px at 1080p, where the density is 2.
+        val iconSize = (48 * context.resources.displayMetrics.density).toInt().coerceIn(96, 192)
 
         val collator = Collator.getInstance(Locale.forLanguageTag("es-ES"))
         return (tv + phone)

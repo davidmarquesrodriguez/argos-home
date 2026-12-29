@@ -121,6 +121,7 @@ export interface BenchmarkResult {
   appStarts: { name: string; milliseconds: number | null }[];
   disabledApps: number;
   argosHomeActive: boolean;
+  navigation?: { frames: number; jankyPercent: number; percentile90Ms: number } | null;
 }
 
 export interface BackupSummary {

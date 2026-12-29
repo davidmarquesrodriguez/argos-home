@@ -122,7 +122,7 @@ fun PhotoBackdrop(photos: List<Photo>, style: PhotoStyle, everySeconds: Int, sho
     // Photos change while the screen is up (the phone adds or deletes them): keep cycling over the current list.
     val current = photos[index % photos.size]
 
-    LaunchedEffect(photos.size, everySeconds) {
+    WhileVisible(photos.size, everySeconds) {
         while (true) {
             delay(everySeconds * 1000L)
             index++

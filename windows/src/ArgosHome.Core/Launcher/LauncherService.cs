@@ -58,7 +58,7 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
             return;
         }
 
-        var steps = 4;
+        var steps = 5;
         job.Log("Preparando el launcher…");
         var apk = await bundled.ExtractAsync(ct);
         job.SetProgress(1, steps);
@@ -78,6 +78,9 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
         job.Log("Permiso para «Lo que suena» concedido.", LogKind.Ok);
         job.SetProgress(3, steps);
 
+        await PrecompileAsync(serial, job, ct);
+        job.SetProgress(4, steps);
+
         if (installed is null)
         {
             // First install: the Home button opens Argos Home from now on. Updates keep the user's choice.
@@ -88,9 +91,30 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
         // The launcher marks the Fire TV in its list of TV inputs: the HDMI port comes from HDMI-CEC.
         var hdmi = AdbParsers.ParseHdmiPort(await adb.ShellAsync(serial, "dumpsys hdmi_control", ct));
         await adb.ShellAsync(serial, $"am start -n {Package}/.MainActivity" + (hdmi is { } port ? $" --ei fire_tv_hdmi {port}" : ""), ct);
-        job.SetProgress(4, steps);
+        job.SetProgress(5, steps);
         job.Finish(installed is null ? "Launcher instalado. Ya lo tienes en la tele." : "Launcher actualizado.");
     }
+
+    /// <summary>
+    /// An app installed over adb runs interpreted until Android compiles it, some idle night. Compiling it now makes
+    /// it smooth from the first use. If it fails the launcher works the same, only slower at first.
+    /// </summary>
+    private async Task PrecompileAsync(string serial, Job job, CancellationToken ct)
+    {
+        job.Log("Preparándolo para que vaya fluido desde el primer momento…");
+        try
+        {
+            var result = await adb.ShellResultAsync(serial, $"cmd package compile -m speed -f {Package}", ct, CompileTimeout);
+            if (result.AllOutput.Contains("Success", StringComparison.OrdinalIgnoreCase)) return;
+        }
+        catch (TimeoutException)
+        {
+            // Reported below, like any other failure.
+        }
+        job.Log("No se ha podido preparar por adelantado: Fire OS lo hará solo más adelante.", LogKind.Warning);
+    }
+
+    private static readonly TimeSpan CompileTimeout = TimeSpan.FromMinutes(2);
 
     /// <summary>Adds or removes the Home button service, keeping any other accessibility service the user has.</summary>
     public async Task SetHomeButtonAsync(string serial, bool enabled, CancellationToken ct = default)

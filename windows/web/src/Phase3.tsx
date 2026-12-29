@@ -104,6 +104,7 @@ export function PerformanceCard(props: { open: boolean; onToggle: () => void; bu
   const shown = (results ?? []).slice(-4);
   const first = shown[0];
   const apps = [...new Set(shown.flatMap((r) => r.appStarts.map((a) => a.name)))];
+  const firstNav = shown.find((r) => r.navigation);
   const start = (r: BenchmarkResult, name: string) => r.appStarts.find((a) => a.name === name)?.milliseconds ?? null;
 
   return (
@@ -113,7 +114,7 @@ export function PerformanceCard(props: { open: boolean; onToggle: () => void; bu
         open={open}
         onToggle={onToggle}
         title="Rendimiento"
-        sub={open ? "Mide el Fire Stick en reposo (mediana de 5 muestras) y abre ARGOS TV, Netflix y Prime Video tres veces cada una. Tarda unos 4 minutos." : `${results?.length ?? 0} mediciones`}
+        sub={open ? "Mide el Fire Stick en reposo (mediana de 5 muestras) y abre ARGOS TV, Netflix y Prime Video tres veces cada una; con Argos Home también mide la fluidez al navegar. Tarda unos 4 minutos." : `${results?.length ?? 0} mediciones`}
       />
       {open && (
         <div id="b-perf">
@@ -158,6 +159,20 @@ export function PerformanceCard(props: { open: boolean; onToggle: () => void; bu
                       ))}
                     </tr>
                   ))}
+                  {firstNav && (
+                    <tr>
+                      <th>Fotogramas lentos al navegar</th>
+                      {shown.map((r) => (
+                        <td key={r.id}>
+                          {r.navigation ? pct(r.navigation.jankyPercent) : "—"}
+                          {r.navigation && <small>90 % en {r.navigation.percentile90Ms} ms</small>}
+                          {r.navigation && r !== firstNav && (
+                            <Delta now={r.navigation.jankyPercent} first={firstNav.navigation!.jankyPercent} higherIsBetter={false} format={pct} />
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

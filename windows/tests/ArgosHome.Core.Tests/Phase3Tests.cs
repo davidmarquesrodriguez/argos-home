@@ -84,6 +84,24 @@ public class Phase3Tests
     }
 
     [Fact]
+    public void Launcher_frames_are_parsed()
+    {
+        const string dump = "Stats since: 1ns\nTotal frames rendered: 200\nJanky frames: 25 (12.50%)\n50th percentile: 8ms\n90th percentile: 21ms\n95th percentile: 30ms\n";
+        Assert.Equal(new NavigationFrames(200, 12.5, 21), BenchmarkService.ParseGfxInfo(dump));
+        Assert.Null(BenchmarkService.ParseGfxInfo("Total frames rendered: 0\nJanky frames: 0 (0.00%)\n90th percentile: 4950ms\n"));
+        Assert.Null(BenchmarkService.ParseGfxInfo("No process found for: app.argos.home"));
+    }
+
+    [Fact]
+    public void Measurements_saved_before_navigation_existed_still_load()
+    {
+        const string old = """{"Id":"1","At":"2026-12-01T10:00:00+00:00","Label":"Antes","RamAvailableBytes":1,"RamTotalBytes":2,"Processes":3,"CpuBusyPercent":4.5,"AmazonRamBytes":5,"HomeScreen":"x","HomeScreenRamBytes":6,"AppStarts":[],"DisabledApps":0,"ArgosHomeActive":true}""";
+        var result = System.Text.Json.JsonSerializer.Deserialize<BenchmarkResult>(old)!;
+        Assert.Equal("Antes", result.Label);
+        Assert.Null(result.Navigation);
+    }
+
+    [Fact]
     public void Settings_lists_keep_values_with_equals_signs()
     {
         var settings = AdbParsers.ParseSettingsList("a=1\nb=x=y\n\nbroken\n");

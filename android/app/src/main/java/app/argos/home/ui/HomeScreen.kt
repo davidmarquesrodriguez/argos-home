@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import app.argos.home.BuildConfig
+import app.argos.home.HomeRequest
 import app.argos.home.backgrounds.BackgroundSlideshow
 import app.argos.home.data.AppEntry
 import app.argos.home.data.AppsRepository
@@ -87,7 +88,7 @@ import kotlinx.coroutines.launch
 private enum class Overlay { None, AllApps, Settings, Pairing }
 
 @Composable
-fun HomeScreen(homePressed: Flow<Unit>, saverOn: StateFlow<Boolean>) {
+fun HomeScreen(homePressed: Flow<HomeRequest>, saverOn: StateFlow<Boolean>) {
     val context = LocalContext.current
     val prefs = remember { LauncherPrefs.get(context) }
     val apps by remember { AppsRepository.get(context) }.apps.collectAsState()
@@ -137,11 +138,11 @@ fun HomeScreen(homePressed: Flow<Unit>, saverOn: StateFlow<Boolean>) {
 
     // Home on the remote (or the Amazon home being replaced) always lands on a clean home screen.
     LaunchedEffect(homePressed) {
-        homePressed.collect {
+        homePressed.collect { request ->
             fireTvHdmi = prefs.fireTvHdmi
-            overlay = Overlay.None
+            overlay = if (request == HomeRequest.AllApps) Overlay.AllApps else Overlay.None
             editing = null
-            returnFocusTo = firstDock
+            returnFocusTo = if (request == HomeRequest.AllApps) null else firstDock
         }
     }
     LaunchedEffect(apps != null) { if (apps != null) runCatching { firstDock.requestFocus() } }
@@ -275,7 +276,7 @@ fun HomeScreen(homePressed: Flow<Unit>, saverOn: StateFlow<Boolean>) {
                     )
                     Spacer(Modifier.weight(1f))
                     val np = nowPlaying
-                    if (np != null && look != NowPlayingLook.Hidden) NowPlayingWidget(np, look)
+                    if (np != null && look != NowPlayingLook.Hidden) NowPlayingWidget(np, look, visible = !saver && overlay != Overlay.AllApps && overlay != Overlay.Pairing)
                 }
             }
 

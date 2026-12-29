@@ -11,6 +11,9 @@ namespace ArgosHome.Core.Benchmark;
 
 public sealed record AppStartTime(string Name, int? Milliseconds);
 
+/// <summary>Frames the launcher drew while a fixed series of remote keys was pressed, from <c>dumpsys gfxinfo</c>.</summary>
+public sealed record NavigationFrames(int Frames, double JankyPercent, int Percentile90Ms);
+
 /// <summary>One measurement of the Fire Stick, saved on the PC to compare before and after.</summary>
 public sealed record BenchmarkResult(
     string Id,
@@ -26,7 +29,9 @@ public sealed record BenchmarkResult(
     long HomeScreenRamBytes,
     IReadOnlyList<AppStartTime> AppStarts,
     int DisabledApps,
-    bool ArgosHomeActive);
+    bool ArgosHomeActive,
+    // Null in measurements made before it existed, or when the Amazon home is the one in use.
+    NavigationFrames? Navigation = null);
 
 /// <summary>
 /// Measures how light and quick the Fire Stick is right now: free RAM, processes, CPU at rest,
@@ -50,6 +55,7 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
     /// <summary>Time left after pressing Home before measuring; zero in tests.</summary>
     public TimeSpan Rest { get; init; } = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(40);
+    private static readonly TimeSpan KeysTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>How long the CPU is watched at rest; zero in tests.</summary>
     public TimeSpan CpuWindow { get; init; } = TimeSpan.FromSeconds(6);
@@ -62,7 +68,7 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
         var deviceId = await cleanup.GetDeviceIdAsync(serial, ct);
         var argosHome = (await adb.ShellAsync(serial, "settings get secure enabled_accessibility_services", ct)).Contains(LauncherService.HomeButtonComponent);
         var disabled = AdbParsers.ParsePackages(await adb.ShellAsync(serial, "pm list packages -d", ct)).Count(CleanupCatalog.ManagedPackages.Contains);
-        var totalSteps = 1 + Samples + Apps.Count;
+        var totalSteps = 1 + Samples + Apps.Count + (argosHome ? 1 : 0);
         var step = 0;
 
         job.Log("Volviendo al inicio y dejando reposar el Fire Stick…");
@@ -130,6 +136,17 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
             job.SetProgress(++step, totalSteps);
         }
 
+        NavigationFrames? navigation = null;
+        if (argosHome)
+        {
+            job.Log("Moviéndose por «Todas las apps» del launcher…");
+            navigation = await NavigationAsync(serial, ct);
+            job.Log(navigation is { } n
+                ? $"Navegación: {n.JankyPercent:0.#} % de fotogramas lentos · 90 % en {n.Percentile90Ms} ms o menos ({n.Frames} fotogramas)."
+                : "Navegación: no se ha podido medir.", navigation is null ? LogKind.Warning : LogKind.Ok);
+            job.SetProgress(++step, totalSteps);
+        }
+
         var result = new BenchmarkResult(
             Id: DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
             At: DateTimeOffset.UtcNow,
@@ -143,7 +160,8 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
             HomeScreenRamBytes: homeRam,
             AppStarts: starts,
             DisabledApps: disabled,
-            ArgosHomeActive: argosHome);
+            ArgosHomeActive: argosHome,
+            Navigation: navigation);
         store.SaveJson(deviceId, "benchmarks", result.Id, result);
         job.Finish("Medición guardada.");
         return result;
@@ -163,6 +181,41 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
         var b = ParseCpu(await adb.ShellAsync(serial, "head -1 /proc/stat", ct));
         var total = b.Total - a.Total;
         return total <= 0 ? 0 : 100.0 * (total - (b.Idle - a.Idle)) / total;
+    }
+
+    /// <summary>
+    /// Opens the launcher's app list and walks it with the arrows, always the same way. OK is never pressed,
+    /// so nothing is opened. The launcher is not force-stopped: Android would turn its Home button service off.
+    /// </summary>
+    private async Task<NavigationFrames?> NavigationAsync(string serial, CancellationToken ct)
+    {
+        const string open = $"am start -n {LauncherService.Package}/.MainActivity";
+        await adb.ShellAsync(serial, open, ct);
+        await Task.Delay(Pause, ct);
+        await adb.ShellAsync(serial, $"dumpsys gfxinfo {LauncherService.Package} reset", ct);
+        await adb.ShellAsync(serial, $"{open} --ez open_all_apps true", ct);
+        await Task.Delay(Pause, ct);
+        foreach (var keys in new[] { "22 22 22 22 22", "20 20 20", "21 21 21 21 21", "19 19 19" })
+        {
+            await adb.ShellAsync(serial, $"input keyevent {keys}", ct, KeysTimeout);
+        }
+        await Task.Delay(Pause, ct);
+        var frames = ParseGfxInfo(await adb.ShellAsync(serial, $"dumpsys gfxinfo {LauncherService.Package}", ct));
+        await adb.ShellAsync(serial, open, ct);
+        return frames;
+    }
+
+    /// <summary>Reads the summary <c>dumpsys gfxinfo</c> prints before the frame histogram.</summary>
+    public static NavigationFrames? ParseGfxInfo(string output)
+    {
+        var total = GfxTotal().Match(output);
+        var janky = GfxJanky().Match(output);
+        var p90 = GfxPercentile90().Match(output);
+        if (!total.Success || !janky.Success || !p90.Success) return null;
+        var frames = int.Parse(total.Groups["n"].Value, CultureInfo.InvariantCulture);
+        if (frames == 0) return null;
+        var slow = int.Parse(janky.Groups["n"].Value, CultureInfo.InvariantCulture);
+        return new NavigationFrames(frames, Math.Round(100.0 * slow / frames, 1), int.Parse(p90.Groups["ms"].Value, CultureInfo.InvariantCulture));
     }
 
     private static double Median(List<double> values)
@@ -193,4 +246,13 @@ public sealed partial class BenchmarkService(AdbClient adb, BackupStore store, C
 
     [GeneratedRegex(@"TotalTime:\s*(?<ms>\d+)")]
     private static partial Regex TotalTimeLine();
+
+    [GeneratedRegex(@"Total frames rendered:\s*(?<n>\d+)")]
+    private static partial Regex GfxTotal();
+
+    [GeneratedRegex(@"Janky frames:\s*(?<n>\d+)")]
+    private static partial Regex GfxJanky();
+
+    [GeneratedRegex(@"90th percentile:\s*(?<ms>\d+)ms")]
+    private static partial Regex GfxPercentile90();
 }

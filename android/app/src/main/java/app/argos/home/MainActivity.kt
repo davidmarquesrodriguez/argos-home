@@ -22,14 +22,18 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
+/** What bringing the launcher to the front should show. */
+enum class HomeRequest { Home, AllApps }
+
 class MainActivity : ComponentActivity() {
     /** Each time the Home button brings the launcher back, the screen returns to its resting state. */
-    private val homePressed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val homePressed = MutableSharedFlow<HomeRequest>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** True while the home screen shows the screensaver. */
     private val saverOn = MutableStateFlow(false)
     private var lastInput = SystemClock.elapsedRealtime()
     private var swallowKey: Int? = null
+    private var screenKeptOn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +59,14 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         saverOn.value = false
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepScreenOn(false)
+    }
+
+    /** Touching the window flags makes Android lay the window out again, even when nothing changes: only on a real change. */
+    private fun keepScreenOn(on: Boolean) {
+        if (on == screenKeptOn) return
+        screenKeptOn = on
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     /**
@@ -69,16 +80,12 @@ class MainActivity : ComponentActivity() {
         if (saverAfter != null && idle >= saverAfter * 60_000L) saverOn.value = true
 
         val sleepAfter = Settings.Secure.getLong(contentResolver, "sleep_timeout", DEFAULT_SLEEP_MS).takeIf { it > 0 } ?: DEFAULT_SLEEP_MS
-        if (idle < sleepAfter) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        keepScreenOn(idle < sleepAfter)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         lastInput = SystemClock.elapsedRealtime()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepScreenOn(true)
         // Any button just wakes the home screen up; it does not also act on what has focus,
         // so its release is swallowed too.
         if (saverOn.value && event.action == KeyEvent.ACTION_DOWN) {
@@ -98,7 +105,7 @@ class MainActivity : ComponentActivity() {
         readExtras(intent)
         lastInput = SystemClock.elapsedRealtime()
         saverOn.value = false
-        homePressed.tryEmit(Unit)
+        homePressed.tryEmit(if (intent.getBooleanExtra(EXTRA_OPEN_ALL_APPS, false)) HomeRequest.AllApps else HomeRequest.Home)
     }
 
     /** The Windows app opens the launcher with the HDMI input the Fire Stick is on (read over HDMI-CEC). */
@@ -109,6 +116,9 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val EXTRA_FIRE_TV_HDMI = "fire_tv_hdmi"
+
+        /** The performance measurement of the Windows app walks the app list. */
+        const val EXTRA_OPEN_ALL_APPS = "open_all_apps"
 
         /** Fire OS default sleep time (20 minutes) when the setting cannot be read. */
         const val DEFAULT_SLEEP_MS = 20 * 60_000L

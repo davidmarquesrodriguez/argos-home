@@ -9,8 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import app.argos.home.ui.WhileVisible
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -55,16 +56,16 @@ object BackgroundStore {
 }
 
 /**
- * Full-screen slideshow of the drawn backgrounds: a slow cross-fade and a gentle drift,
- * like the preview. [startAt] is the first picture shown.
+ * Full-screen slideshow of the drawn backgrounds: a slow cross-fade between
+ * still pictures, stopped while another app is on screen. [startAt] is the first picture shown.
  */
 @Composable
 fun BackgroundSlideshow(everySeconds: Int, modifier: Modifier = Modifier, startAt: Int = 0) {
     val context = LocalContext.current
     var current by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(everySeconds) {
-        var index = startAt
+    var index by remember { mutableIntStateOf(startAt) }
+    WhileVisible(everySeconds) {
         while (true) {
             current = BackgroundStore.load(context, index)
             delay(everySeconds * 1000L)
