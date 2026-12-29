@@ -1,4 +1,4 @@
-# Builds Argos Home for Windows as a single .exe in .\dist
+﻿# Builds Argos Home for Windows as a single .exe in .\dist
 # Usage:  .\publish.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -30,7 +30,7 @@ Remove-Item dist/*.xml -ErrorAction SilentlyContinue
 
 # Replace the previous build. If it is open, Windows locks the file: say so instead of keeping the old one.
 try {
-    [System.IO.File]::Move((Join-Path $PSScriptRoot 'dist/ArgosHome.Windows.exe'), (Join-Path $PSScriptRoot 'dist/Argos Home.exe'), $true)
+    Move-Item -LiteralPath 'dist/ArgosHome.Windows.exe' -Destination 'dist/Argos Home.exe' -Force
 }
 catch {
     throw "No se puede sustituir 'dist\Argos Home.exe' (¿está abierta?). Ciérrala y vuelve a publicar. El exe nuevo está en dist\ArgosHome.Windows.exe."

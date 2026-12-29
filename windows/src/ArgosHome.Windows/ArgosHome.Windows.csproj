@@ -53,7 +53,9 @@
     <ItemGroup>
       <_StaleWebFile Include="@(EmbeddedResource)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('wwwroot'))" />
       <EmbeddedResource Remove="@(_StaleWebFile)" />
-      <EmbeddedResource Include="wwwroot\**" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
+      <!-- In two steps: inside a target, a bare %(RecursiveDir) would add every file once per resource already there. -->
+      <_WebFile Include="wwwroot\**" />
+      <EmbeddedResource Include="@(_WebFile)" LogicalName="wwwroot/%(_WebFile.RecursiveDir)%(_WebFile.Filename)%(_WebFile.Extension)" />
     </ItemGroup>
   </Target>
 
