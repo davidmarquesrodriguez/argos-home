@@ -121,7 +121,7 @@ cd android
 - **«Lo que suena»:** Android solo da las sesiones multimedia a un `NotificationListenerService` con permiso; la app de Windows lo concede con `cmd notification allow_listener`.
 - **El tiempo:** Open-Meteo cada 30 minutos. En modo automático, la ciudad se saca una sola vez de la IP de casa con ipapi.co y se guarda; desde el móvil se puede elegir otra (buscador de Open-Meteo).
 - **Fotos y página del móvil:** en la tele, *Ajustes → Configurar desde el móvil* abre un servidor HTTP mínimo (`phone/MiniHttpServer.kt`, puerto 8080) que solo funciona mientras esa pantalla está abierta. El móvil entra con el PIN de 4 cifras que muestra la tele (cinco fallos cambian el PIN) y recibe una cookie de sesión. El propio móvil reduce las fotos a 1920 px, lee su fecha EXIF y quita el resto de metadatos (ubicación incluida) antes de enviarlas. La página está en `assets/phone/index.html`, sin recursos externos.
-- **Polaroids:** como máximo 4 a la vez, sobre la misma foto desenfocada. Fire OS 8 es Android 11 y Compose solo desenfoca desde Android 12, así que el desenfoque se hace por software (box blur sobre una copia de 160 px).
+- **Polaroids:** salen al azar, sin repetir ninguna hasta que han salido todas, y cada vez en un sitio distinto. La fecha usa la letra Patrick Hand (licencia OFL, en `assets/licenses/`). Como máximo 4 a la vez, sobre la misma foto desenfocada. Fire OS 8 es Android 11 y Compose solo desenfoca desde Android 12, así que el desenfoque se hace por software (box blur sobre una copia de 160 px).
 
 ## Rendimiento medido
 

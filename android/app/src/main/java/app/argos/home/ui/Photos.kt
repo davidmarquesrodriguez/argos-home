@@ -42,25 +42,32 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import app.argos.home.R
 import app.argos.home.data.Photo
+import app.argos.home.data.PhotoDeck
 import app.argos.home.data.PhotoStore
 import app.argos.home.data.PhotoStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 import kotlin.random.Random
 
 private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 
-/** "12 de agosto de 2024", as written on the polaroid. */
+/** "12 agosto 2024", as written on the polaroid: without the two "de", the longest month fits in large letters. */
 fun polaroidDate(iso: String?): String {
     val parts = iso?.split('-')?.mapNotNull { it.toIntOrNull() } ?: return ""
     if (parts.size != 3 || parts[1] !in 1..12) return ""
-    return "${parts[2]} de ${months[parts[1] - 1]} de ${parts[0]}"
+    return "${parts[2]} ${months[parts[1] - 1]} ${parts[0]}"
 }
+
+/** Handwriting that still reads clearly from the sofa (Patrick Hand, SIL Open Font License). */
+private val Handwriting = FontFamily(Font(R.font.patrick_hand))
 
 /** The blurred background: brightness 0.55 and saturation 1.15, like the preview. */
 private val dimmed = ColorFilter.colorMatrix(
@@ -111,21 +118,27 @@ private fun boxPass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horizo
 private class Dropped(val id: Long, val image: ImageBitmap, val caption: String, val rotation: Float, val x: Float, val y: Float)
 
 /**
- * Personal photos as the background. Polaroids: every few seconds a new one falls on a pile of at
- * most four, over the same photo blurred. Full screen: the photos cross-fade with a slow drift.
+ * Personal photos as the background. Polaroids: every few seconds a random one falls on a pile of at
+ * most four, over the same photo blurred. Full screen: the photos cross-fade, newest first.
  */
 @Composable
 fun PhotoBackdrop(photos: List<Photo>, style: PhotoStyle, everySeconds: Int, showDate: Boolean, saver: Boolean, covered: Boolean) {
     val context = LocalContext.current
     val store = remember { PhotoStore.get(context) }
     var index by remember { mutableStateOf(0) }
+    val deck = remember { PhotoDeck() }
+    var dealt by remember { mutableStateOf(deck.next(photos.map { it.id })) }
     // Photos change while the screen is up (the phone adds or deletes them): keep cycling over the current list.
-    val current = photos[index % photos.size]
+    val current = when (style) {
+        PhotoStyle.Full -> photos[index % photos.size]
+        PhotoStyle.Polaroid -> photos.firstOrNull { it.id == dealt } ?: photos[index % photos.size]
+    }
 
-    WhileVisible(photos.size, everySeconds) {
+    WhileVisible(photos, everySeconds) {
         while (true) {
             delay(everySeconds * 1000L)
             index++
+            dealt = deck.next(photos.map { it.id })
         }
     }
 
@@ -165,8 +178,10 @@ private fun PolaroidPile(photo: Photo, store: PhotoStore, showDate: Boolean, sav
         }
         if (card == null) return@LaunchedEffect
         blurred = background
-        val random = Random(photo.id.hashCode())
-        pile += Dropped(System.nanoTime(), card, polaroidDate(photo.date), random.nextFloat() * 14 - 7, random.nextFloat() * 14 - 7, random.nextFloat() * 8 - 4)
+        // A random spot each time. Of a few, the one farthest from the last polaroid, so it does not cover it whole.
+        val (x, y) = List(4) { Random.nextFloat() * 18 - 9 to Random.nextFloat() * 8 - 4 }
+            .maxBy { (x, y) -> pile.lastOrNull()?.let { hypot(x - it.x, y - it.y) } ?: 0f }
+        pile += Dropped(System.nanoTime(), card, polaroidDate(photo.date), Random.nextFloat() * 16 - 8, x, y)
         while (pile.size > 4) pile.removeAt(0)
     }
 
@@ -233,8 +248,7 @@ private fun Polaroid(p: Dropped, showDate: Boolean, modifier: Modifier) {
                     p.caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    // Handwriting: Android's "cursive" family.
-                    style = TextStyle(color = Color(0xFF2B2B2B), fontSize = uSp(2.1f), fontFamily = FontFamily.Cursive, textAlign = TextAlign.Center),
+                    style = TextStyle(color = Color(0xFF161616), fontSize = uSp(2.4f), fontFamily = Handwriting, textAlign = TextAlign.Center),
                 )
             }
         }
