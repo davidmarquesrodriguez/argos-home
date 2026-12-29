@@ -67,7 +67,7 @@ Compila antes el launcher de Android y lo mete dentro del exe. Necesita `android
 
 | Método | Ruta | Qué hace |
 |---|---|---|
-| GET | `/api/status` | Si hay adb, su versión, la última IP usada y si hay un Fire Stick conectado |
+| GET | `/api/status` | Si hay adb, la última IP usada y si hay un Fire Stick conectado |
 | POST | `/api/scan` | Busca en la red local aparatos con el puerto 5555 (ADB por Wi-Fi) abierto |
 | POST | `/api/connect` | `{ "host": "192.168.1.47" }` → `connected`, `waitingForApproval`, `unreachable`, `invalidAddress`, `adbMissing` o `failed` |
 | POST | `/api/connect/check` | Vuelve a comprobar mientras se espera a que aceptes el aviso en la tele |

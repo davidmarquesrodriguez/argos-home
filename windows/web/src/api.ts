@@ -24,7 +24,6 @@ export interface ConnectionResult {
 export interface Status {
   adbFound: boolean;
   adbPath: string | null;
-  adbVersion: string | null;
   lastHost: string | null;
   connectedSerial: string | null;
   appVersion: string;

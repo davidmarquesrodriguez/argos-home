@@ -53,6 +53,12 @@ const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
 
 export function App() {
   const [section, setSection] = useState<Section>("conn");
+  // A section is created on its first visit, so connecting does not read everything from the Fire Stick at once.
+  const [visited, setVisited] = useState<ReadonlySet<Section>>(new Set(["conn"]));
+  const go = useCallback((s: Section) => {
+    setVisited((v) => (v.has(s) ? v : new Set(v).add(s)));
+    setSection(s);
+  }, []);
   const [status, setStatus] = useState<Status | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [connection, setConnection] = useState<Connection>({ state: "idle" });
@@ -97,7 +103,7 @@ export function App() {
             key={s.id}
             className="navbtn"
             aria-current={section === s.id}
-            onClick={() => setSection(s.id)}
+            onClick={() => go(s.id)}
           >
             {s.icon}
             {s.label}
@@ -121,7 +127,7 @@ export function App() {
               <button className="btn" onClick={() => void loadStatus()}>Reintentar</button>
             </div>
           )}
-          {/* Pages stay mounted and are only hidden, so switching sections does not read the Fire Stick again. */}
+          {/* Once visited, pages stay mounted and are only hidden, so switching sections does not read the Fire Stick again. */}
           <div className="page" hidden={section !== "conn"}>
             {status && (
               <ConnectionPage
@@ -133,17 +139,13 @@ export function App() {
             )}
           </div>
           <div className="page" hidden={section !== "launcher"}>
-            <LauncherPage key={connected ? connection.host : "off"} connected={connected} onGoConnect={() => setSection("conn")} />
+            {visited.has("launcher") && <LauncherPage key={connected ? connection.host : "off"} connected={connected} onGoConnect={() => go("conn")} />}
           </div>
           <div className="page" hidden={section !== "apps"}>
-            <AppsPage key={connected ? connection.host : "off"} connected={connected} onGoConnect={() => setSection("conn")} />
+            {visited.has("apps") && <AppsPage key={connected ? connection.host : "off"} connected={connected} onGoConnect={() => go("conn")} />}
           </div>
           <div className="page" hidden={section !== "opt"}>
-            <OptimizationPage
-              key={connected ? connection.host : "off"}
-              connected={connected}
-              onGoConnect={() => setSection("conn")}
-            />
+            {visited.has("opt") && <OptimizationPage key={connected ? connection.host : "off"} connected={connected} onGoConnect={() => go("conn")} />}
           </div>
         </div>
       </main>

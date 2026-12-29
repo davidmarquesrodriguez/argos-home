@@ -1,3 +1,4 @@
+using ArgosHome.Core.Adb;
 using ArgosHome.Core.Processes;
 
 namespace ArgosHome.Core.Tests;
@@ -44,11 +45,27 @@ internal sealed class FakeProcessRunner : IProcessRunner
 
     public Task<ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
+        // Several commands in one adb process: each is answered (and recorded) as if it had run on its own.
+        if (arguments is [var s, var serial, "shell", var batch] && batch.Contains(AdbClient.Separator, StringComparison.Ordinal))
+        {
+            Processes++;
+            var answers = batch.Split(AdbClient.Separator).Select(c => Answer([s, serial, "shell", c]).StdOut);
+            return Task.FromResult(new ProcessResult(0, string.Join("\n@@argos-home@@\n", answers), "", false));
+        }
+        Processes++;
+        return Task.FromResult(Answer(arguments));
+    }
+
+    /// <summary>How many times adb.exe would have been started.</summary>
+    public int Processes { get; private set; }
+
+    private ProcessResult Answer(IReadOnlyList<string> arguments)
+    {
         Calls.Add(string.Join(' ', arguments));
         foreach (var (match, result) in _rules)
         {
-            if (match(arguments)) return Task.FromResult(result());
+            if (match(arguments)) return result();
         }
-        return Task.FromResult(new ProcessResult(1, "", $"unexpected call: {string.Join(' ', arguments)}", false));
+        return new ProcessResult(1, "", $"unexpected call: {string.Join(' ', arguments)}", false);
     }
 }

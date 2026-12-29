@@ -31,10 +31,17 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
 
     public async Task<LauncherStatus> GetStatusAsync(string serial, CancellationToken ct = default)
     {
-        var installed = await GetInstalledAsync(serial, ct);
-        var services = await GetSecureAsync(serial, "enabled_accessibility_services", ct);
-        var accessibilityOn = await GetSecureAsync(serial, "accessibility_enabled", ct) == "1";
-        var listeners = await GetSecureAsync(serial, "enabled_notification_listeners", ct);
+        var answers = await adb.ShellAllAsync(serial,
+            [
+                .. InstalledCommands,
+                "settings get secure enabled_accessibility_services",
+                "settings get secure accessibility_enabled",
+                "settings get secure enabled_notification_listeners",
+            ], ct);
+        var installed = ParseInstalled(answers[0], answers[1]);
+        var services = answers[2].Trim();
+        var accessibilityOn = answers[3].Trim() == "1";
+        var listeners = answers[4].Trim();
 
         return new LauncherStatus(
             Bundled: bundled.Version,
@@ -137,11 +144,16 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
 
     private async Task<LauncherVersion?> GetInstalledAsync(string serial, CancellationToken ct)
     {
-        var packages = AdbParsers.ParsePackages(await adb.ShellAsync(serial, $"pm list packages {Package}", ct));
-        if (!packages.Contains(Package)) return null;
-        var dump = await adb.ShellAsync(serial, $"dumpsys package {Package}", ct);
-        return AdbParsers.ParseVersionCode(dump) is { } code ? new LauncherVersion(code, AdbParsers.ParseVersionName(dump)) : null;
+        var answers = await adb.ShellAllAsync(serial, InstalledCommands, ct);
+        return ParseInstalled(answers[0], answers[1]);
     }
+
+    private static readonly string[] InstalledCommands = [$"pm list packages {Package}", $"dumpsys package {Package}"];
+
+    private static LauncherVersion? ParseInstalled(string packages, string dump) =>
+        AdbParsers.ParsePackages(packages).Contains(Package) && AdbParsers.ParseVersionCode(dump) is { } code
+            ? new LauncherVersion(code, AdbParsers.ParseVersionName(dump))
+            : null;
 
     private async Task<string> GetSecureAsync(string serial, string key, CancellationToken ct) =>
         (await adb.ShellAsync(serial, $"settings get secure {key}", ct)).Trim();

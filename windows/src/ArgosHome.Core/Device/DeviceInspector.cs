@@ -8,10 +8,15 @@ public sealed class DeviceInspector(AdbClient adb)
 {
     public async Task<DeviceInfo> InspectAsync(string serial, CancellationToken ct = default)
     {
-        var props = AdbParsers.ParseGetprop(await adb.ShellAsync(serial, "getprop", ct));
-        var memory = AdbParsers.ParseMemInfo(await adb.ShellAsync(serial, "cat /proc/meminfo", ct));
-        var storage = AdbParsers.ParseDf(await adb.ShellAsync(serial, "df -k /data", ct));
-        var argos = await FindArgosTvAsync(serial, ct);
+        var answers = await adb.ShellAllAsync(serial,
+            ["getprop", "cat /proc/meminfo", "df -k /data", $"pm list packages {ArgosTvService.Package}", $"dumpsys package {ArgosTvService.Package}"], ct);
+        var props = AdbParsers.ParseGetprop(answers[0]);
+        var memory = AdbParsers.ParseMemInfo(answers[1]);
+        var storage = AdbParsers.ParseDf(answers[2]);
+        // Looked up by its exact package, never by a name that merely contains "argos" (Argos Home is app.argos.home).
+        var argos = AdbParsers.ParsePackages(answers[3]).Contains(ArgosTvService.Package)
+            ? new InstalledApp(ArgosTvService.Package, AdbParsers.ParseVersionName(answers[4]))
+            : null;
 
         var modelCode = Prop(props, "ro.product.model") ?? "Desconocido";
         var android = Prop(props, "ro.build.version.release") ?? "?";
@@ -32,16 +37,6 @@ public sealed class DeviceInspector(AdbClient adb)
             StorageTotalBytes: storage?.TotalBytes,
             StorageAvailableBytes: storage?.AvailableBytes,
             ArgosTv: argos);
-    }
-
-    /// <summary>ARGOS TV is looked up by its exact package, never by a name that merely contains "argos" (Argos Home is app.argos.home).</summary>
-    private async Task<InstalledApp?> FindArgosTvAsync(string serial, CancellationToken ct)
-    {
-        var packages = AdbParsers.ParsePackages(await adb.ShellAsync(serial, $"pm list packages {ArgosTvService.Package}", ct));
-        if (!packages.Contains(ArgosTvService.Package)) return null;
-
-        var dump = await adb.ShellAsync(serial, $"dumpsys package {ArgosTvService.Package}", ct);
-        return new InstalledApp(ArgosTvService.Package, AdbParsers.ParseVersionName(dump));
     }
 
     private static string? Prop(IReadOnlyDictionary<string, string> props, string key) =>

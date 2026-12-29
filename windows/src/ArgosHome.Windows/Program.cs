@@ -16,21 +16,17 @@ internal static class Program
         // Only the app's own window knows this token, so other programs or web pages cannot call the local API.
         var token = devMode ? "dev" : Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
-        LocalServer server;
+        // The server and WebView2 start at the same time; the window waits for both and reports a failure.
+        var server = Task.Run(() => LocalServer.StartAsync(token, port: devMode ? LocalServer.DevPort : 0));
+        Application.Run(new MainForm(server, devMode ? devUrl : null, token));
+
         try
         {
-            server = LocalServer.StartAsync(token, port: devMode ? LocalServer.DevPort : 0).GetAwaiter().GetResult();
+            server.GetAwaiter().GetResult().Dispose();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            MessageBox.Show($"No se ha podido iniciar Argos Home.\n\n{ex.Message}", "Argos Home",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        using (server)
-        {
-            Application.Run(new MainForm(devMode ? devUrl! : server.BaseUrl, token, devMode));
+            // It never started: the window has already said so.
         }
     }
 }

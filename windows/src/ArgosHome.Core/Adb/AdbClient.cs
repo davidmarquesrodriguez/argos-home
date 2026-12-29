@@ -30,14 +30,6 @@ public sealed class AdbClient
 
     public static string SerialFor(string host, int port = DefaultPort) => $"{host}:{port}";
 
-    public async Task<string?> GetVersionAsync(CancellationToken ct = default)
-    {
-        if (AdbPath is null) return null;
-        var result = await RunAsync(["version"], ShortTimeout, ct);
-        var firstLine = result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-        return result.Succeeded ? firstLine : null;
-    }
-
     public async Task<(ConnectOutcome Outcome, string Output)> ConnectAsync(string host, int port = DefaultPort, CancellationToken ct = default)
     {
         var result = await RunAsync(["connect", SerialFor(host, port)], ConnectTimeout, ct);
@@ -61,6 +53,23 @@ public sealed class AdbClient
     /// <summary>Runs a shell command on the device and returns its standard output.</summary>
     public async Task<string> ShellAsync(string serial, string command, CancellationToken ct = default, TimeSpan? timeout = null) =>
         (await ShellResultAsync(serial, command, ct, timeout)).StdOut;
+
+    /// <summary>Printed between the answers of <see cref="ShellAllAsync"/>.</summary>
+    internal const string Separator = "; echo; echo @@argos-home@@; ";
+
+    /// <summary>
+    /// Runs several read commands in a single adb process and returns the output of each, in order. Starting
+    /// adb.exe and opening the connection costs more than most of these commands.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ShellAllAsync(string serial, IReadOnlyList<string> commands, CancellationToken ct = default, TimeSpan? timeout = null)
+    {
+        var output = (await ShellAsync(serial, string.Join(Separator, commands), ct, timeout ?? BatchTimeout)).ReplaceLineEndings("\n");
+        var parts = output.Split("\n@@argos-home@@\n");
+        // Fewer answers means the connection dropped halfway. An empty one could pass for "nothing is disabled" and end up in a backup.
+        return parts.Length == commands.Count ? parts : throw new TimeoutException("Se ha cortado la conexión con el Fire Stick. Prueba otra vez.");
+    }
+
+    private static readonly TimeSpan BatchTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>Runs a shell command and returns everything it printed, for commands that report errors on stderr.</summary>
     public async Task<ProcessResult> ShellResultAsync(string serial, string command, CancellationToken ct = default, TimeSpan? timeout = null)

@@ -12,15 +12,16 @@ internal sealed class MainForm : Form
     private const string WebView2Download = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(17, 18, 22) };
-    private readonly string _url;
+    private readonly Task<LocalServer> _server;
+    private readonly string? _devUrl;
+    private string _url = string.Empty;
     private readonly string _token;
-    private readonly bool _devMode;
 
-    public MainForm(string url, string token, bool devMode)
+    public MainForm(Task<LocalServer> server, string? devUrl, string token)
     {
-        _url = url;
+        _server = server;
+        _devUrl = devUrl;
         _token = token;
-        _devMode = devMode;
 
         Text = "Argos Home";
         StartPosition = FormStartPosition.CenterScreen;
@@ -54,9 +55,20 @@ internal sealed class MainForm : Form
             return;
         }
 
+        try
+        {
+            _url = _devUrl ?? (await _server).BaseUrl;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"No se ha podido iniciar Argos Home.\n\n{ex.Message}", "Argos Home", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+            return;
+        }
+
         var core = _webView.CoreWebView2;
-        core.Settings.AreDevToolsEnabled = _devMode;
-        core.Settings.AreDefaultContextMenusEnabled = _devMode;
+        core.Settings.AreDevToolsEnabled = _devUrl is not null;
+        core.Settings.AreDefaultContextMenusEnabled = _devUrl is not null;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
 

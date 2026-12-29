@@ -35,7 +35,7 @@ public sealed record BackupSummary(string Id, DateTimeOffset CreatedAt, string D
 public sealed class CleanupService(AdbClient adb, BackupStore store)
 {
     private static readonly TimeSpan PmTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan MeminfoTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan StateTimeout = TimeSpan.FromSeconds(40);
 
     /// <summary>Time given to Android to free memory after closing apps, before measuring it again.</summary>
     public TimeSpan SettleDelay { get; init; } = TimeSpan.FromSeconds(2);
@@ -54,18 +54,22 @@ public sealed class CleanupService(AdbClient adb, BackupStore store)
     private sealed record SettingChange(string Key, string? Value);
 
     /// <summary>The serial printed on the device, so backups follow the Fire Stick even if its IP changes.</summary>
-    public async Task<string> GetDeviceIdAsync(string serial, CancellationToken ct = default)
+    public async Task<string> GetDeviceIdAsync(string serial, CancellationToken ct = default) =>
+        DeviceIdFrom(await adb.ShellAsync(serial, "getprop ro.serialno", ct), serial);
+
+    private static string DeviceIdFrom(string answer, string serial)
     {
-        var hardware = (await adb.ShellAsync(serial, "getprop ro.serialno", ct)).Trim();
+        var hardware = answer.Trim();
         return BackupStore.SafeDeviceId(hardware.Length > 0 ? hardware : serial);
     }
 
     public async Task<CleanupState> GetStateAsync(string serial, CancellationToken ct = default)
     {
-        var deviceId = await GetDeviceIdAsync(serial, ct);
-        var packages = await ReadPackagesAsync(serial, ct);
-        var settings = await ReadSettingsAsync(serial, ct);
-        var memory = AdbParsers.ParseProcessMemory(await adb.ShellAsync(serial, "dumpsys meminfo", ct, MeminfoTimeout));
+        var answers = await adb.ShellAllAsync(serial, ["getprop ro.serialno", .. PackageCommands, .. SettingsCommands, "dumpsys meminfo"], ct, StateTimeout);
+        var deviceId = DeviceIdFrom(answers[0], serial);
+        var packages = ParsePackages(answers[1], answers[2]);
+        var settings = ParseSettings([.. answers.Skip(3).Take(SettingsNamespaces.Length)]);
+        var memory = AdbParsers.ParseProcessMemory(answers[^1]);
         var hasBackups = store.List(deviceId).Count > 0;
         var disabledByArgos = store.GetDevice(deviceId).DisabledByArgos.ToHashSet(StringComparer.Ordinal);
 
@@ -264,19 +268,25 @@ public sealed class CleanupService(AdbClient adb, BackupStore store)
 
     private async Task<PackageSnapshot> ReadPackagesAsync(string serial, CancellationToken ct)
     {
-        var installed = AdbParsers.ParsePackages(await adb.ShellAsync(serial, "pm list packages", ct)).ToHashSet(StringComparer.Ordinal);
-        var disabled = AdbParsers.ParsePackages(await adb.ShellAsync(serial, "pm list packages -d", ct)).ToHashSet(StringComparer.Ordinal);
-        return new PackageSnapshot(installed, disabled);
+        var answers = await adb.ShellAllAsync(serial, PackageCommands, ct);
+        return ParsePackages(answers[0], answers[1]);
     }
 
+    private static readonly string[] PackageCommands = ["pm list packages", "pm list packages -d"];
+
+    private static PackageSnapshot ParsePackages(string installed, string disabled) =>
+        new(AdbParsers.ParsePackages(installed).ToHashSet(StringComparer.Ordinal), AdbParsers.ParsePackages(disabled).ToHashSet(StringComparer.Ordinal));
+
+    private static readonly string[] SettingsNamespaces = [.. TuningCatalog.Keys.Select(k => TuningCatalog.Split(k).Namespace).Distinct()];
+    private static readonly string[] SettingsCommands = [.. SettingsNamespaces.Select(ns => $"settings list {ns}")];
+
     /// <summary>The current value of every managed setting, or null when it does not exist.</summary>
-    private async Task<IReadOnlyDictionary<string, string?>> ReadSettingsAsync(string serial, CancellationToken ct)
+    private async Task<IReadOnlyDictionary<string, string?>> ReadSettingsAsync(string serial, CancellationToken ct) =>
+        ParseSettings(await adb.ShellAllAsync(serial, SettingsCommands, ct));
+
+    private static IReadOnlyDictionary<string, string?> ParseSettings(IReadOnlyList<string> answers)
     {
-        var lists = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
-        foreach (var ns in TuningCatalog.Keys.Select(k => TuningCatalog.Split(k).Namespace).Distinct())
-        {
-            lists[ns] = AdbParsers.ParseSettingsList(await adb.ShellAsync(serial, $"settings list {ns}", ct));
-        }
+        var lists = SettingsNamespaces.Zip(answers).ToDictionary(p => p.First, p => AdbParsers.ParseSettingsList(p.Second), StringComparer.Ordinal);
         return TuningCatalog.Keys.ToDictionary(
             k => k,
             k => { var (ns, name) = TuningCatalog.Split(k); return lists[ns].TryGetValue(name, out var v) ? v : null; },

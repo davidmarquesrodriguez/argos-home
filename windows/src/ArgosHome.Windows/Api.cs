@@ -24,7 +24,7 @@ internal sealed record BenchmarkRequest(string? Label);
 
 internal sealed record HomeButtonRequest(bool Enabled);
 
-internal sealed record StatusResponse(bool AdbFound, string? AdbPath, string? AdbVersion, string? LastHost, string? ConnectedSerial, string AppVersion);
+internal sealed record StatusResponse(bool AdbFound, string? AdbPath, string? LastHost, string? ConnectedSerial, string AppVersion);
 
 /// <summary>HTTP endpoints used by the React app: connection, device status, clean-up and backups.</summary>
 internal static partial class Api
@@ -35,12 +35,11 @@ internal static partial class Api
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/status", async (AdbClient adb, SettingsStore settings, ConnectionService connection, CancellationToken ct) =>
+        api.MapGet("/status", (AdbClient adb, SettingsStore settings, ConnectionService connection) =>
         {
             var path = adb.AdbPath;
-            var version = path is null ? null : await adb.GetVersionAsync(ct);
             var appVersion = typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            return new StatusResponse(path is not null, path, version, settings.Load().LastHost, connection.CurrentSerial, appVersion);
+            return new StatusResponse(path is not null, path, settings.Load().LastHost, connection.CurrentSerial, appVersion);
         });
 
         api.MapPost("/scan", async (NetworkScanner scanner, CancellationToken ct) =>

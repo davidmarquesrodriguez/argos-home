@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ArgosHome.Core.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -1,5 +1,6 @@
 package app.argos.home
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -7,7 +8,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -15,7 +16,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.argos.home.data.LauncherPrefs
+import app.argos.home.data.PhotoStore
 import app.argos.home.ui.HomeScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private var lastInput = SystemClock.elapsedRealtime()
     private var swallowKey: Int? = null
     private var screenKeptOn = false
+    private lateinit var content: ComposeView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,7 +47,10 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        setContent { HomeScreen(homePressed, saverOn) }
+        // Reading the list of photos touches the disk: started now, in parallel with the first composition.
+        lifecycleScope.launch(Dispatchers.IO) { PhotoStore.get(this@MainActivity) }
+        content = ComposeView(this).apply { setContent { HomeScreen(homePressed, saverOn) } }
+        setContentView(content)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -54,6 +61,23 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // On the first start the view is not in the window yet, and it composes by itself when it gets there.
+        if (content.isAttachedToWindow && !content.hasComposition) content.createComposition()
+    }
+
+    /**
+     * Behind another app, and only when Fire OS is about to close apps, the whole screen is let go (photos
+     * included) and built again on return. Doing it always would make every Home press slower.
+     */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val critical = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        if (critical && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) content.disposeComposition()
     }
 
     override fun onPause() {

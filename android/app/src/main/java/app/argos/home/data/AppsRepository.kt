@@ -15,6 +15,8 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,7 @@ data class AppEntry(
 /** Apps the user can open, kept up to date when apps are installed or removed. */
 class AppsRepository private constructor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val changed = Channel<String>(Channel.UNLIMITED)
     private val _apps = MutableStateFlow<List<AppEntry>?>(null)
 
     /** Null while the first list is being read. */
@@ -51,16 +54,28 @@ class AppsRepository private constructor(private val context: Context) {
         }
         // Package broadcasts come from the system; the flag is required from Android 14.
         ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) = refresh()
+            override fun onReceive(c: Context, intent: Intent) {
+                intent.data?.schemeSpecificPart?.let(changed::trySend)
+            }
         }, filter, ContextCompat.RECEIVER_EXPORTED)
-        refresh()
+        scope.launch {
+            // The dock first: reading every icon takes a while and the drawer is not open yet.
+            val dock = (LauncherPrefs.get(context).favorites.value ?: LauncherPrefs.DEFAULT_FAVORITES).toSet()
+            _apps.value = load { it in dock }
+            _apps.value = load()
+            for (first in changed) {
+                // One update sends several broadcasts in a row: they are read together, and only those apps.
+                val dirty = mutableSetOf(first)
+                delay(SETTLE_MS)
+                while (true) dirty += changed.tryReceive().getOrNull() ?: break
+                _apps.value = load(dirty)
+            }
+        }
     }
 
-    fun refresh() {
-        scope.launch { _apps.value = load() }
-    }
-
-    private fun load(): List<AppEntry> {
+    /** Apps already read are kept as they are, except those in [dirty]. */
+    private fun load(dirty: Set<String> = emptySet(), withIcon: (String) -> Boolean = { true }): List<AppEntry> {
+        val known = _apps.value.orEmpty().associateBy { it.packageName }
         val pm = context.packageManager
         // TV apps first (LEANBACK_LAUNCHER); phone apps only when they are not part of the system.
         val tv = query(pm, Intent.CATEGORY_LEANBACK_LAUNCHER)
@@ -73,12 +88,15 @@ class AppsRepository private constructor(private val context: Context) {
             .distinctBy { it.activityInfo.packageName }
             .filter { it.activityInfo.packageName != context.packageName && it.activityInfo.packageName !in HIDDEN }
             .map { info ->
-                val icon = runCatching { info.loadIcon(pm).toBitmap(iconSize, iconSize).asImageBitmap() }.getOrNull()
+                val pkg = info.activityInfo.packageName
+                val component = ComponentName(pkg, info.activityInfo.name)
+                val old = known[pkg]?.takeIf { pkg !in dirty && it.component == component }
+                if (old?.icon != null) return@map old
                 AppEntry(
-                    packageName = info.activityInfo.packageName,
-                    label = info.loadLabel(pm).toString().trim(),
-                    icon = icon,
-                    component = ComponentName(info.activityInfo.packageName, info.activityInfo.name),
+                    packageName = pkg,
+                    label = old?.label ?: info.loadLabel(pm).toString().trim(),
+                    icon = if (withIcon(pkg)) runCatching { info.loadIcon(pm).toBitmap(iconSize, iconSize).asImageBitmap() }.getOrNull() else null,
+                    component = component,
                 )
             }
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -90,6 +108,8 @@ class AppsRepository private constructor(private val context: Context) {
     private fun ResolveInfo.isSystem() = activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0
 
     companion object {
+        private const val SETTLE_MS = 700L
+
         /** Amazon system screens that are not apps a person opens from a launcher. */
         private val HIDDEN = setOf(
             "com.amazon.tv.launcher",

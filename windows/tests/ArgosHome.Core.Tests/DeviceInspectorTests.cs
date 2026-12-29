@@ -34,6 +34,23 @@ public class DeviceInspectorTests
         Assert.Equal(1102336L * 1024, info.RamAvailableBytes);
         Assert.Equal(9301760L * 1024, info.StorageAvailableBytes);
         Assert.Equal(new InstalledApp("app.argos.iptv", "1.14.0-beta"), info.ArgosTv);
+        Assert.Equal(1, runner.Processes);
+    }
+
+    [Fact]
+    public async Task Answers_cut_short_are_an_error_and_never_look_empty()
+    {
+        var client = new AdbClient(new CutRunner(), () => "adb.exe");
+
+        Assert.Equal(["1", "2"], await client.ShellAllAsync(Serial, ["one", "two"]));
+        await Assert.ThrowsAsync<TimeoutException>(() => client.ShellAllAsync(Serial, ["one", "two", "three"]));
+    }
+
+    /// <summary>Real adb output with Windows line endings that stops after the second command.</summary>
+    private sealed class CutRunner : Processes.IProcessRunner
+    {
+        public Task<Processes.ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new Processes.ProcessResult(0, "1\r\n@@argos-home@@\r\n2", "", false));
     }
 
     [Fact]

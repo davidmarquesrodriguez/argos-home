@@ -72,10 +72,17 @@ class MediaListenerService : NotificationListenerService() {
     private var sessions: MediaSessionManager? = null
     private var watched: MediaController? = null
 
+    // Kept between playback changes: asking for the metadata again copies the cover from the other app.
+    private var metadata: MediaMetadata? = null
+    private var cover: ImageBitmap? = null
+
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { list -> choose(list.orEmpty()) }
 
     private val callback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) = publish()
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            read(metadata)
+            publish()
+        }
         override fun onPlaybackStateChanged(state: PlaybackState?) = publish()
         override fun onSessionDestroyed() = choose(sessions?.getActiveSessions(component()).orEmpty())
     }
@@ -105,6 +112,7 @@ class MediaListenerService : NotificationListenerService() {
 
     private fun watch(controller: MediaController?) {
         if (watched?.sessionToken == controller?.sessionToken) {
+            read(watched?.metadata)
             publish()
             return
         }
@@ -112,12 +120,18 @@ class MediaListenerService : NotificationListenerService() {
         watched = controller
         controller?.registerCallback(callback, main)
         NowPlayingCenter.controller = controller
+        read(controller?.metadata)
         publish()
+    }
+
+    private fun read(value: MediaMetadata?) {
+        metadata = value
+        cover = value?.let(::art)
     }
 
     private fun publish() {
         val c = watched
-        val metadata = c?.metadata
+        val metadata = metadata
         val state = c?.playbackState
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
         if (c == null || title.isNullOrBlank() || state == null || state.state !in ACTIVE) {
@@ -133,7 +147,7 @@ class MediaListenerService : NotificationListenerService() {
                 positionAt = state.lastPositionUpdateTime.takeIf { it > 0 } ?: SystemClock.elapsedRealtime(),
                 speed = state.playbackSpeed.takeIf { it > 0f } ?: 1f,
                 playing = state.state == PlaybackState.STATE_PLAYING,
-                art = art(metadata),
+                art = cover,
             ),
         )
     }
