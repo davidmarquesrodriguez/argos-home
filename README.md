@@ -114,7 +114,7 @@ cd android
 .\gradlew.bat :app:exportToWindows      # APK firmado → windows/src/ArgosHome.Windows/launcher/
 ```
 
-- **Firma:** `android/key.properties` (no va al repositorio) apunta a `argos-home-release.jks`, guardada con las claves de ARGOS TV. **Haz copia de esa clave:** sin ella no se puede actualizar el launcher instalado.
+- **Firma:** la clave es `android/secrets/argos-home-release.jks`, y `android/key.properties` dice dónde está y sus contraseñas (plantilla en `key.properties.example`). Ninguno de los dos va al repositorio. **Haz copia de esa clave:** sin ella no se puede actualizar el launcher instalado.
 - **Versión:** sube `launcherVersionCode` en cada versión; la app de Windows nunca instala una versión menor encima de una mayor.
 - **Botón Inicio:** Fire OS no deja cambiar la pantalla de inicio. Un servicio de accesibilidad detecta cuándo se abre el inicio de Amazon y abre Argos Home encima (se ve un instante el de Amazon). Solo recibe ese cambio de ventana.
 - **Salvapantallas:** Fire OS solo acepta el modo Ambiente de Amazon como salvapantallas del sistema. Argos Home tiene el suyo: mientras está abierto mantiene la pantalla encendida, muestra el salvapantallas a los minutos elegidos y, pasado el tiempo de reposo de Fire OS, deja que el Fire Stick se duerma.

@@ -24,7 +24,7 @@ android {
     }
 
     // Android only installs an update signed with the same key, so releases use a fixed key:
-    // android/key.properties (gitignored, points to argos-tv/secrets) or ARGOS_HOME_KEYSTORE* variables in CI.
+    // android/key.properties (gitignored, see key.properties.example) or ARGOS_HOME_KEYSTORE* variables in CI.
     val keyProps = Properties().apply {
         val f = rootProject.file("key.properties")
         if (f.exists()) f.inputStream().use { load(it) }
@@ -35,7 +35,8 @@ android {
     signingConfigs {
         if (storePath != null) {
             create("release") {
-                storeFile = file(storePath)
+                // Relative paths start at android/, next to key.properties.
+                storeFile = rootProject.file(storePath)
                 storePassword = key("storePassword", "ARGOS_HOME_KEYSTORE_PASSWORD")
                 keyAlias = key("keyAlias", "ARGOS_HOME_KEY_ALIAS")
                 keyPassword = key("keyPassword", "ARGOS_HOME_KEY_PASSWORD")
