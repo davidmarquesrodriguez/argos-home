@@ -16,7 +16,7 @@ C# (.NET 10) con la interfaz en React, dentro de una ventana WebView2. Habla con
 windows/
 ├── ArgosHome.slnx
 ├── src/ArgosHome.Core/        adb, lectura del dispositivo, búsqueda en red, ajustes (sin dependencias de UI)
-├── src/ArgosHome.Windows/     ventana WinForms + WebView2 y servidor local (127.0.0.1) con la API
+├── src/ArgosHome.Windows/     ventana WinForms + WebView2 y servidor local (HttpListener en 127.0.0.1) con la API
 ├── tests/ArgosHome.Core.Tests/
 ├── web/                       interfaz React + Vite + TypeScript
 └── publish.ps1                genera dist/Argos Home.exe (un solo archivo)
@@ -52,7 +52,7 @@ En este modo la API escucha en el puerto fijo 5180, el token es `dev` y las herr
 ### Publicar
 
 ```powershell
-cd windows; .\publish.ps1     # → windows/dist/Argos Home.exe (~60 MB, no necesita .NET instalado)
+cd windows; .\publish.ps1     # → windows/dist/Argos Home.exe (~50 MB, no necesita .NET instalado)
 ```
 
 Compila antes el launcher de Android y lo mete dentro del exe. Necesita `android/key.properties` (la clave de firma); sin ella no publica.
@@ -83,7 +83,7 @@ Compila antes el launcher de Android y lo mete dentro del exe. Necesita `android
 | POST | `/api/argostv/install` | `202 { jobId }`. Descarga e instala ARGOS TV; nunca toca una versión igual o más nueva |
 | GET | `/api/benchmarks` · POST `/api/benchmarks/run` | Mediciones guardadas / medir ahora (`{ "label": "Antes" }`) |
 | GET | `/api/launcher` | Versión del launcher que trae la app y la instalada, si el botón Inicio lo abre y si tiene el permiso de «Lo que suena» |
-| POST | `/api/launcher/install` | `202 { jobId }`. Instala o actualiza el launcher (nunca baja de versión), da el permiso de «Lo que suena» y, la primera vez, activa el botón Inicio |
+| POST | `/api/launcher/install` | `202 { jobId }`. Instala o actualiza el launcher (nunca baja de versión), da el permiso de «Lo que suena», lo compila (`cmd package compile`) para que vaya fluido desde el primer uso y, la primera vez, activa el botón Inicio |
 | POST | `/api/launcher/home-button` | `{ "enabled": true }`. Activa o quita el servicio del botón Inicio sin tocar otros servicios de accesibilidad |
 
 `/api/cleanup/apply` acepta también `"tuning": { "animations": "0.5", "limitAdTracking": true, "noUsageData": true, "quietNotifications": false }` (Velocidad y Privacidad). Los ajustes que toca están en `TuningCatalog` y entran en la misma copia de seguridad.
@@ -139,3 +139,12 @@ Fire TV Stick 4K Max (2.ª gen., Fire OS 8.1.8.6), con el botón «Rendimiento»
 - Lo que más baja la CPU en reposo es que el inicio de Amazon (avances que se reproducen solos, filas que se recargan) deje de estar en pantalla.
 - La RAM libre no sube: Argos Home ocupa unos 95 MB y el inicio de Amazon sigue cargado debajo, porque Fire OS no deja quitarlo.
 - El tiempo de apertura de las apps no cambia: depende de cada app, no del sistema.
+
+La medición incluye también los **fotogramas lentos al navegar**: abre «Todas las apps» del launcher (extra `open_all_apps`), la recorre siempre igual con las flechas y lee `dumpsys gfxinfo`. La tabla de arriba es anterior a esa medida. El launcher no se cierra a la fuerza para medir su apertura, porque Android desactivaría el servicio del botón Inicio.
+
+### Reglas para que siga siendo ligero
+
+- Lo que se repite con el tiempo va en `WhileVisible` (`ui/Clock.kt`), no en `LaunchedEffect`: este sigue en marcha detrás de otra app.
+- Nada de animaciones continuas a la velocidad de la pantalla: mantienen la tele redibujando 60 veces por segundo.
+- Los paneles llevan `trapFocus()` (`ui/Focus.kt`), para que las flechas no lleguen a los botones que tapan.
+- Varias lecturas del Fire Stick seguidas van juntas con `AdbClient.ShellAllAsync`.

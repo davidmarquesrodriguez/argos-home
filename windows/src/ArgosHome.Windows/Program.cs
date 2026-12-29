@@ -17,7 +17,7 @@ internal static class Program
         var token = devMode ? "dev" : Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
         // The server and WebView2 start at the same time; the window waits for both and reports a failure.
-        var server = Task.Run(() => LocalServer.StartAsync(token, port: devMode ? LocalServer.DevPort : 0));
+        var server = Task.Run(() => LocalServer.Start(token, port: devMode ? LocalServer.DevPort : 0));
         Application.Run(new MainForm(server, devMode ? devUrl : null, token));
 
         try

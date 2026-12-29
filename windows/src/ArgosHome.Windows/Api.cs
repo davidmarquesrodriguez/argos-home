@@ -1,18 +1,9 @@
-using ArgosHome.Core.Adb;
+using System.Net;
+using System.Text.RegularExpressions;
 using ArgosHome.Core.Apps;
-using ArgosHome.Core.Benchmark;
 using ArgosHome.Core.Backups;
-using ArgosHome.Core.Cleanup;
-using ArgosHome.Core.Device;
 using ArgosHome.Core.Jobs;
-using ArgosHome.Core.Launcher;
-using ArgosHome.Core.Network;
-using ArgosHome.Core.Settings;
 using ArgosHome.Core.Tuning;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Routing;
 
 namespace ArgosHome.Windows;
 
@@ -27,172 +18,155 @@ internal sealed record HomeButtonRequest(bool Enabled);
 internal sealed record StatusResponse(bool AdbFound, string? AdbPath, string? LastHost, string? ConnectedSerial, string AppVersion);
 
 /// <summary>HTTP endpoints used by the React app: connection, device status, clean-up and backups.</summary>
-internal static partial class Api
+internal sealed partial class Api(Services services)
 {
     private const long MaxApkBytes = 1024L * 1024 * 1024;
 
-    public static void Map(IEndpointRouteBuilder app)
+    public Task HandleAsync(ApiRequest request)
     {
-        var api = app.MapGroup("/api");
-
-        api.MapGet("/status", (AdbClient adb, SettingsStore settings, ConnectionService connection) =>
+        var ct = request.Stop;
+        // "/api/backups/123/restore" → ["backups", "123", "restore"]
+        var path = request.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(Uri.UnescapeDataString).ToArray();
+        return (request.Method, path) switch
         {
-            var path = adb.AdbPath;
-            var appVersion = typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            return new StatusResponse(path is not null, path, settings.Load().LastHost, connection.CurrentSerial, appVersion);
-        });
+            ("GET", ["status"]) => StatusAsync(request),
+            ("POST", ["scan"]) => ScanAsync(request),
+            ("POST", ["connect"]) => ConnectAsync(request),
+            ("POST", ["connect", "check"]) => CheckAsync(request),
+            ("POST", ["disconnect"]) => DisconnectAsync(request),
+            ("GET", ["device"]) => WithDevice(request, serial => services.Inspector.InspectAsync(serial, ct)),
 
-        api.MapPost("/scan", async (NetworkScanner scanner, CancellationToken ct) =>
-            new { hosts = await scanner.FindAdbHostsAsync(ct: ct) });
+            // Clean-up, backups and the log of the change in progress.
+            ("GET", ["cleanup"]) => WithDevice(request, serial => services.Cleanup.GetStateAsync(serial, ct)),
+            ("POST", ["cleanup", "apply"]) => ApplyAsync(request),
+            ("GET", ["backups"]) => WithDevice(request, serial => services.Cleanup.ListBackupsAsync(serial, ct)),
+            ("POST", ["backups", var id, "restore"]) => BackupStore.IsValidId(id)
+                ? StartJob(request, "Deshaciendo cambios", (serial, job) => services.Cleanup.RestoreAsync(serial, id, job))
+                : request.ProblemAsync(HttpStatusCode.NotFound, "backup-not-found", "No encuentro esa copia de seguridad."),
+            ("GET", ["jobs", var id]) => JobAsync(request, id),
 
-        api.MapPost("/connect", (ConnectRequest request, ConnectionService connection, CancellationToken ct) =>
-            connection.ConnectAsync(request.Host ?? string.Empty, ct));
+            // "Ahora mismo" actions, ARGOS TV and performance measurements.
+            ("POST", ["quick", "close-apps"]) => StartJob(request, "Cerrando apps", (serial, job) => services.Quick.CloseBackgroundAppsAsync(serial, job)),
+            ("POST", ["quick", "clear-caches"]) => StartJob(request, "Vaciando cachés", (serial, job) => services.Quick.ClearCachesAsync(serial, job)),
+            ("GET", ["argostv"]) => WithDevice(request, serial => services.ArgosTv.GetStatusAsync(serial, ct)),
+            ("POST", ["argostv", "install"]) => StartJob(request, "Instalando ARGOS TV", (serial, job) => services.ArgosTv.InstallAsync(serial, job)),
+            ("GET", ["benchmarks"]) => WithDevice(request, serial => services.Benchmark.ListAsync(serial, ct)),
+            ("POST", ["benchmarks", "run"]) => BenchmarkAsync(request),
 
-        api.MapPost("/connect/check", (ConnectionService connection, CancellationToken ct) =>
-            connection.CheckAsync(ct));
+            // Aplicaciones: the user's own apps, uninstalling them and installing an APK from the PC.
+            ("GET", ["apps"]) => WithDevice(request, serial => services.Apps.ListAsync(serial, ct)),
+            ("POST", ["apps", "apk"]) => CheckApkAsync(request),
+            ("POST", ["apps", "apk", var token, "install"]) => StartJob(request, "Instalando el APK", (serial, job) => services.Apps.InstallUploadAsync(serial, token, job)),
+            ("POST", ["apps", var package, "uninstall"]) => PackageName().IsMatch(package)
+                ? StartJob(request, $"Desinstalando {AppLabels.For(package)}", (serial, job) => services.Apps.UninstallAsync(serial, package, job))
+                : request.ProblemAsync(HttpStatusCode.BadRequest, "bad-package", "Ese nombre de app no es válido."),
 
-        api.MapPost("/disconnect", async (ConnectionService connection, CancellationToken ct) =>
+            // The Android launcher.
+            ("GET", ["launcher"]) => WithDevice(request, serial => services.Launcher.GetStatusAsync(serial, ct)),
+            ("POST", ["launcher", "install"]) => StartJob(request, "Instalando el launcher", (serial, job) => services.Launcher.InstallAsync(serial, job)),
+            ("POST", ["launcher", "home-button"]) => HomeButtonAsync(request),
+
+            _ => NotFound(request),
+        };
+    }
+
+    private Task StatusAsync(ApiRequest request)
+    {
+        var adb = services.Adb.AdbPath;
+        var version = typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        return request.ReplyAsync(new StatusResponse(adb is not null, adb, services.Settings.Load().LastHost, services.Connection.CurrentSerial, version));
+    }
+
+    private async Task ScanAsync(ApiRequest request) =>
+        await request.ReplyAsync(new { hosts = await services.Scanner.FindAdbHostsAsync(ct: request.Stop) });
+
+    private async Task ConnectAsync(ApiRequest request)
+    {
+        var body = await request.ReadAsync<ConnectRequest>();
+        await request.ReplyAsync(await services.Connection.ConnectAsync(body.Host ?? string.Empty, request.Stop));
+    }
+
+    private async Task CheckAsync(ApiRequest request) => await request.ReplyAsync(await services.Connection.CheckAsync(request.Stop));
+
+    private async Task DisconnectAsync(ApiRequest request)
+    {
+        await services.Connection.DisconnectAsync(request.Stop);
+        request.Reply(HttpStatusCode.NoContent);
+    }
+
+    private async Task ApplyAsync(ApiRequest request)
+    {
+        var body = await request.ReadAsync<ApplyRequest>();
+        await StartJob(request, "Aplicando cambios", (serial, job) => services.Cleanup.ApplyAsync(serial, body.Selected ?? [], body.Tuning, job));
+    }
+
+    private async Task BenchmarkAsync(ApiRequest request)
+    {
+        var body = await request.ReadAsync<BenchmarkRequest>();
+        await StartJob(request, "Midiendo el rendimiento", (serial, job) => services.Benchmark.RunAsync(serial, body.Label, job));
+    }
+
+    private async Task HomeButtonAsync(ApiRequest request)
+    {
+        var body = await request.ReadAsync<HomeButtonRequest>();
+        await WithDevice(request, async serial =>
         {
-            await connection.DisconnectAsync(ct);
-            return Results.NoContent();
-        });
-
-        api.MapGet("/device", (HttpContext context, ConnectionService connection, DeviceInspector inspector, CancellationToken ct) =>
-            WithDevice(context, connection, serial => inspector.InspectAsync(serial, ct)));
-
-        // Phase 2: clean-up, backups and the log of the change in progress.
-        api.MapGet("/cleanup", (HttpContext context, ConnectionService connection, CleanupService cleanup, CancellationToken ct) =>
-            WithDevice(context, connection, serial => cleanup.GetStateAsync(serial, ct)));
-
-        api.MapPost("/cleanup/apply", (HttpContext context, ApplyRequest request, ConnectionService connection, CleanupService cleanup, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Aplicando cambios",
-                (serial, job) => cleanup.ApplyAsync(serial, request.Selected ?? [], request.Tuning, job)));
-
-        api.MapGet("/backups", (HttpContext context, ConnectionService connection, CleanupService cleanup, CancellationToken ct) =>
-            WithDevice(context, connection, serial => cleanup.ListBackupsAsync(serial, ct)));
-
-        api.MapPost("/backups/{id}/restore", (HttpContext context, string id, ConnectionService connection, CleanupService cleanup, JobManager jobs) =>
-        {
-            if (!BackupStore.IsValidId(id))
-            {
-                return LocalServer.Problem(context, StatusCodes.Status404NotFound, "backup-not-found", "No encuentro esa copia de seguridad.");
-            }
-            return StartJob(context, connection, jobs, "Deshaciendo cambios", (serial, job) => cleanup.RestoreAsync(serial, id, job));
-        });
-
-        // Phase 3: "Ahora mismo" actions, ARGOS TV and performance measurements.
-        api.MapPost("/quick/close-apps", (HttpContext context, ConnectionService connection, QuickActions quick, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Cerrando apps", (serial, job) => quick.CloseBackgroundAppsAsync(serial, job)));
-
-        api.MapPost("/quick/clear-caches", (HttpContext context, ConnectionService connection, QuickActions quick, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Vaciando cachés", (serial, job) => quick.ClearCachesAsync(serial, job)));
-
-        api.MapGet("/argostv", (HttpContext context, ConnectionService connection, ArgosTvService argos, CancellationToken ct) =>
-            WithDevice(context, connection, serial => argos.GetStatusAsync(serial, ct)));
-
-        api.MapPost("/argostv/install", (HttpContext context, ConnectionService connection, ArgosTvService argos, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Instalando ARGOS TV", (serial, job) => argos.InstallAsync(serial, job)));
-
-        // Aplicaciones: the user's own apps, uninstalling them and installing an APK from the PC.
-        api.MapGet("/apps", (HttpContext context, ConnectionService connection, AppsService apps, CancellationToken ct) =>
-            WithDevice(context, connection, serial => apps.ListAsync(serial, ct)));
-
-        api.MapPost("/apps/{package}/uninstall", (HttpContext context, string package, ConnectionService connection, AppsService apps, JobManager jobs) =>
-        {
-            if (!PackageName().IsMatch(package))
-            {
-                return LocalServer.Problem(context, StatusCodes.Status400BadRequest, "bad-package", "Ese nombre de app no es válido.");
-            }
-            return StartJob(context, connection, jobs, $"Desinstalando {AppLabels.For(package)}", (serial, job) => apps.UninstallAsync(serial, package, job));
-        });
-
-        // The page sends the .apk file as the raw request body; the answer says what installing it would do.
-        api.MapPost("/apps/apk", async (HttpContext context, string? name, ConnectionService connection, AppsService apps, CancellationToken ct) =>
-        {
-            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            {
-                limit.MaxRequestBodySize = MaxApkBytes;
-            }
-            if (context.Request.ContentLength is > MaxApkBytes)
-            {
-                await LocalServer.Problem(context, StatusCodes.Status413PayloadTooLarge, "too-large", "El archivo es demasiado grande para ser un APK.");
-                return;
-            }
-            try
-            {
-                await WithDevice(context, connection, serial => apps.CheckUploadAsync(serial, context.Request.Body, name ?? "app.apk", ct));
-            }
-            catch (InvalidApkException ex)
-            {
-                await LocalServer.Problem(context, StatusCodes.Status422UnprocessableEntity, "invalid-apk", ex.Message);
-            }
-        });
-
-        api.MapPost("/apps/apk/{token}/install", (HttpContext context, string token, ConnectionService connection, AppsService apps, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Instalando el APK", (serial, job) => apps.InstallUploadAsync(serial, token, job)));
-
-        api.MapGet("/benchmarks", (HttpContext context, ConnectionService connection, BenchmarkService bench, CancellationToken ct) =>
-            WithDevice(context, connection, serial => bench.ListAsync(serial, ct)));
-
-        api.MapPost("/benchmarks/run", (HttpContext context, BenchmarkRequest request, ConnectionService connection, BenchmarkService bench, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Midiendo el rendimiento", (serial, job) => bench.RunAsync(serial, request.Label, job)));
-
-        // Phase 4: the Android launcher.
-        api.MapGet("/launcher", (HttpContext context, ConnectionService connection, LauncherService launcher, CancellationToken ct) =>
-            WithDevice(context, connection, serial => launcher.GetStatusAsync(serial, ct)));
-
-        api.MapPost("/launcher/install", (HttpContext context, ConnectionService connection, LauncherService launcher, JobManager jobs) =>
-            StartJob(context, connection, jobs, "Instalando el launcher", (serial, job) => launcher.InstallAsync(serial, job)));
-
-        api.MapPost("/launcher/home-button", (HttpContext context, HomeButtonRequest request, ConnectionService connection, LauncherService launcher, CancellationToken ct) =>
-            WithDevice(context, connection, async serial =>
-            {
-                await launcher.SetHomeButtonAsync(serial, request.Enabled, ct);
-                return await launcher.GetStatusAsync(serial, ct);
-            }));
-
-        api.MapGet("/jobs/{id}", async (HttpContext context, string id, int? from, JobManager jobs) =>
-        {
-            if (jobs.Get(id) is not { } job)
-            {
-                await LocalServer.Problem(context, StatusCodes.Status404NotFound, "job-not-found", "Esa operación ya no existe.");
-                return;
-            }
-            await context.Response.WriteAsJsonAsync(job.Snapshot(from ?? 0));
+            await services.Launcher.SetHomeButtonAsync(serial, body.Enabled, request.Stop);
+            return await services.Launcher.GetStatusAsync(serial, request.Stop);
         });
     }
 
-    private static async Task WithDevice<T>(HttpContext context, ConnectionService connection, Func<string, Task<T>> read)
+    /// <summary>The page sends the .apk file as the raw request body; the answer says what installing it would do.</summary>
+    private async Task CheckApkAsync(ApiRequest request)
     {
-        if (connection.CurrentSerial is not { } serial)
+        if (request.Length < 0)
         {
-            await NotConnected(context);
+            await request.ProblemAsync(HttpStatusCode.LengthRequired, "no-length", "No se sabe cuánto ocupa el archivo.");
             return;
         }
-        await context.Response.WriteAsJsonAsync(await read(serial));
+        if (request.Length > MaxApkBytes)
+        {
+            await request.ProblemAsync(HttpStatusCode.RequestEntityTooLarge, "too-large", "El archivo es demasiado grande para ser un APK.");
+            return;
+        }
+        try
+        {
+            await WithDevice(request, serial => services.Apps.CheckUploadAsync(serial, request.Body, request.Query("name") ?? "app.apk", request.Stop));
+        }
+        catch (InvalidApkException ex)
+        {
+            await request.ProblemAsync(HttpStatusCode.UnprocessableEntity, "invalid-apk", ex.Message);
+        }
+    }
+
+    private Task JobAsync(ApiRequest request, string id) => services.Jobs.Get(id) is { } job
+        ? request.ReplyAsync(job.Snapshot(int.TryParse(request.Query("from"), out var from) ? from : 0))
+        : request.ProblemAsync(HttpStatusCode.NotFound, "job-not-found", "Esa operación ya no existe.");
+
+    private async Task WithDevice<T>(ApiRequest request, Func<string, Task<T>> read)
+    {
+        if (services.Connection.CurrentSerial is { } serial) await request.ReplyAsync(await read(serial));
+        else await NotConnected(request);
     }
 
     /// <summary>Starts a change in the background and returns its id; the page then follows its log.</summary>
-    private static async Task StartJob(HttpContext context, ConnectionService connection, JobManager jobs, string title, Func<string, Job, Task> work)
+    private Task StartJob(ApiRequest request, string title, Func<string, Job, Task> work)
     {
-        if (connection.CurrentSerial is not { } serial)
-        {
-            await NotConnected(context);
-            return;
-        }
-        var job = jobs.TryStart(title, j => work(serial, j));
-        if (job is null)
-        {
-            await LocalServer.Problem(context, StatusCodes.Status409Conflict, "busy", "Ya hay otro cambio en marcha. Espera a que termine.");
-            return;
-        }
-        context.Response.StatusCode = StatusCodes.Status202Accepted;
-        await context.Response.WriteAsJsonAsync(new { jobId = job.Id });
+        if (services.Connection.CurrentSerial is not { } serial) return NotConnected(request);
+        return services.Jobs.TryStart(title, job => work(serial, job)) is { } started
+            ? request.ReplyAsync(new { jobId = started.Id }, HttpStatusCode.Accepted)
+            : request.ProblemAsync(HttpStatusCode.Conflict, "busy", "Ya hay otro cambio en marcha. Espera a que termine.");
     }
 
-    private static Task NotConnected(HttpContext context) =>
-        LocalServer.Problem(context, StatusCodes.Status409Conflict, "not-connected", "No hay ningún Fire Stick conectado.");
+    private static Task NotConnected(ApiRequest request) =>
+        request.ProblemAsync(HttpStatusCode.Conflict, "not-connected", "No hay ningún Fire Stick conectado.");
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")]
-    private static partial System.Text.RegularExpressions.Regex PackageName();
+    private static Task NotFound(ApiRequest request)
+    {
+        request.Reply(HttpStatusCode.NotFound);
+        return Task.CompletedTask;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")]
+    private static partial Regex PackageName();
 }

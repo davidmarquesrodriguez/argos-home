@@ -1,154 +1,195 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using ArgosHome.Core.Adb;
-using ArgosHome.Core.Apps;
-using ArgosHome.Core.Benchmark;
-using ArgosHome.Core.Backups;
-using ArgosHome.Core.Cleanup;
-using ArgosHome.Core.Device;
-using ArgosHome.Core.Jobs;
-using ArgosHome.Core.Launcher;
-using ArgosHome.Core.Network;
-using ArgosHome.Core.Processes;
-using ArgosHome.Core.Settings;
-using ArgosHome.Core.Tuning;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Logging;
 
 namespace ArgosHome.Windows;
 
 /// <summary>
 /// Local web server, bound to 127.0.0.1 only. It serves the embedded React app and the /api the app uses.
+/// It is the HttpListener that comes with .NET: a handful of routes for one window do not need ASP.NET Core,
+/// which made the .exe a fifth bigger.
 /// </summary>
 internal sealed class LocalServer : IDisposable
 {
     public const int DevPort = 5180;
     private const string TokenHeader = "X-Argos-Token";
+    private const string WebPrefix = "wwwroot/";
+    private static readonly Assembly Assembly = typeof(LocalServer).Assembly;
 
-    private readonly WebApplication _app;
+    /// <summary>The React build inside the .exe, by its path from the root of the site.</summary>
+    private static readonly IReadOnlyDictionary<string, string> Files = Assembly.GetManifestResourceNames()
+        .Select(name => (Name: name, Path: name.Replace('\\', '/')))
+        .Where(f => f.Path.StartsWith(WebPrefix, StringComparison.Ordinal))
+        .ToDictionary(f => f.Path[WebPrefix.Length..], f => f.Name, StringComparer.OrdinalIgnoreCase);
 
-    private LocalServer(WebApplication app, string baseUrl)
+    private readonly HttpListener _listener;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly byte[] _token;
+    private readonly Services _services;
+    private readonly Api _api;
+
+    private LocalServer(HttpListener listener, string baseUrl, string token)
     {
-        _app = app;
+        _listener = listener;
+        _token = Encoding.UTF8.GetBytes(token);
+        _services = new Services();
+        _api = new Api(_services);
         BaseUrl = baseUrl;
     }
 
     public string BaseUrl { get; }
 
-    public static async Task<LocalServer> StartAsync(string token, int port)
+    /// <summary>Port 0 takes any free one.</summary>
+    public static LocalServer Start(string token, int port)
     {
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
-        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, port));
-        builder.Logging.ClearProviders();
-
-        builder.Services.ConfigureHttpJsonOptions(o =>
-            o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
-        builder.Services.AddSingleton<IProcessRunner, ProcessRunner>();
-        builder.Services.AddSingleton<AdbLocator>();
-        builder.Services.AddSingleton<AdbClient>();
-        builder.Services.AddSingleton<SettingsStore>();
-        builder.Services.AddSingleton<ConnectionService>();
-        builder.Services.AddSingleton<DeviceInspector>();
-        builder.Services.AddSingleton<NetworkScanner>();
-        builder.Services.AddSingleton<BackupStore>();
-        builder.Services.AddSingleton<CleanupService>();
-        builder.Services.AddSingleton<JobManager>();
-        builder.Services.AddSingleton<IBundledLauncher, EmbeddedLauncher>();
-        builder.Services.AddSingleton<LauncherService>();
-        builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromMinutes(5) });
-        builder.Services.AddSingleton<QuickActions>();
-        builder.Services.AddSingleton<ArgosTvService>();
-        builder.Services.AddSingleton<AppsService>();
-        builder.Services.AddSingleton<BenchmarkService>();
-
-        var app = builder.Build();
-
-        app.Use(async (context, next) =>
+        for (var attempt = 1; ; attempt++)
         {
-            if (context.Request.Path.StartsWithSegments("/api") && !IsTrusted(context, token))
-            {
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                return;
-            }
-            await next();
-        });
-
-        app.Use(async (context, next) =>
-        {
+            var url = $"http://127.0.0.1:{(port == 0 ? FreePort() : port)}/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(url);
             try
             {
-                await next();
+                listener.Start();
             }
-            catch (AdbNotFoundException)
+            catch (HttpListenerException) when (port == 0 && attempt < 5)
             {
-                await Problem(context, StatusCodes.Status503ServiceUnavailable, "adb-missing", "No se encuentra adb.exe en este PC.");
+                // Another program took the port in between: try with a different one.
+                listener.Close();
+                continue;
             }
-            catch (TimeoutException ex)
-            {
-                await Problem(context, StatusCodes.Status504GatewayTimeout, "timeout", ex.Message);
-            }
-        });
+            var server = new LocalServer(listener, url, token);
+            _ = Task.Run(server.ListenAsync);
+            return server;
+        }
+    }
 
-        var files = new ManifestEmbeddedFileProvider(typeof(LocalServer).Assembly, "wwwroot");
-        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
 
-        Api.Map(app);
-
-        app.MapFallback(async context =>
+    private async Task ListenAsync()
+    {
+        while (_listener.IsListening)
         {
-            if (context.Request.Path.StartsWithSegments("/api"))
+            HttpListenerContext context;
+            try
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
+                context = await _listener.GetContextAsync();
             }
-            var index = files.GetFileInfo("index.html");
-            if (!index.Exists)
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException)
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                await context.Response.WriteAsync("Falta la interfaz: compila el proyecto web (npm run build).");
-                return;
+                if (_stop.IsCancellationRequested) return;
+                continue;
             }
-            context.Response.ContentType = "text/html; charset=utf-8";
-            await context.Response.SendFileAsync(index);
-        });
+            _ = Task.Run(() => ServeAsync(context));
+        }
+    }
 
-        await app.StartAsync();
-        var actualPort = new Uri(app.Urls.First()).Port;
-        return new LocalServer(app, $"http://127.0.0.1:{actualPort}/");
+    private async Task ServeAsync(HttpListenerContext context)
+    {
+        var request = new ApiRequest(context, _stop.Token);
+        try
+        {
+            if (request.Path == "/api" || request.Path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsTrusted(context.Request)) await ApiAsync(request);
+                else context.Response.StatusCode = (int)HttpStatusCode.Forbidden;
+            }
+            else
+            {
+                await FileAsync(context);
+            }
+        }
+        catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or OperationCanceledException or IOException)
+        {
+            // The window closed or gave up on the request: there is nobody to answer.
+        }
+        catch (Exception)
+        {
+            try { context.Response.StatusCode = (int)HttpStatusCode.InternalServerError; } catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { }
+        }
+        finally
+        {
+            try { context.Response.Close(); } catch (Exception ex) when (ex is HttpListenerException or InvalidOperationException) { context.Response.Abort(); }
+        }
+    }
+
+    private async Task ApiAsync(ApiRequest request)
+    {
+        try
+        {
+            await _api.HandleAsync(request);
+        }
+        catch (AdbNotFoundException)
+        {
+            await request.ProblemAsync(HttpStatusCode.ServiceUnavailable, "adb-missing", "No se encuentra adb.exe en este PC.");
+        }
+        catch (TimeoutException ex)
+        {
+            await request.ProblemAsync(HttpStatusCode.GatewayTimeout, "timeout", ex.Message);
+        }
+        catch (JsonException)
+        {
+            await request.ProblemAsync(HttpStatusCode.BadRequest, "bad-request", "La petición no es válida.");
+        }
     }
 
     /// <summary>
     /// The request must carry the session token and target 127.0.0.1 by name, which also blocks DNS-rebinding tricks.
     /// </summary>
-    private static bool IsTrusted(HttpContext context, string token)
+    private bool IsTrusted(HttpListenerRequest request)
     {
-        var hostOk = context.Request.Host.Host is "127.0.0.1" or "localhost";
-        var sent = context.Request.Headers[TokenHeader].ToString();
-        var tokenOk = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(sent), Encoding.UTF8.GetBytes(token));
-        return hostOk && tokenOk;
+        var hostOk = request.UserHostName?.Split(':')[0] is "127.0.0.1" or "localhost";
+        var sent = Encoding.UTF8.GetBytes(request.Headers[TokenHeader] ?? string.Empty);
+        return hostOk && CryptographicOperations.FixedTimeEquals(sent, _token);
     }
 
-    internal static Task Problem(HttpContext context, int status, string code, string message)
+    private static async Task FileAsync(HttpListenerContext context)
     {
-        context.Response.StatusCode = status;
-        return context.Response.WriteAsJsonAsync(new ApiError(code, message));
+        var response = context.Response;
+        if (context.Request.HttpMethod is not ("GET" or "HEAD"))
+        {
+            response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+            return;
+        }
+
+        // Only names embedded in the .exe are ever served; anything else shows the app.
+        var path = context.Request.Url!.AbsolutePath.TrimStart('/');
+        if (!Files.ContainsKey(path)) path = "index.html";
+        if (!Files.TryGetValue(path, out var resource))
+        {
+            response.StatusCode = (int)HttpStatusCode.NotFound;
+            response.ContentType = "text/plain; charset=utf-8";
+            await response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes("Falta la interfaz: compila el proyecto web (npm run build)."));
+            return;
+        }
+
+        await using var file = Assembly.GetManifestResourceStream(resource)!;
+        response.ContentType = Path.GetExtension(path) switch
+        {
+            ".html" => "text/html; charset=utf-8",
+            ".js" => "text/javascript; charset=utf-8",
+            ".css" => "text/css; charset=utf-8",
+            ".svg" => "image/svg+xml",
+            ".png" => "image/png",
+            _ => "application/octet-stream",
+        };
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.ContentLength64 = file.Length;
+        if (context.Request.HttpMethod == "GET") await file.CopyToAsync(response.OutputStream);
     }
 
     public void Dispose()
     {
-        using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        _app.StopAsync(stopTimeout.Token).GetAwaiter().GetResult();
-        ((IDisposable)_app).Dispose();
+        _stop.Cancel();
+        _listener.Close();
+        _services.Dispose();
     }
 }
-
-internal sealed record ApiError(string Code, string Message);
