@@ -142,6 +142,14 @@ Fire TV Stick 4K Max (2.ª gen., Fire OS 8.1.8.6), con el botón «Rendimiento»
 
 La medición incluye también los **fotogramas lentos al navegar**: abre «Todas las apps» del launcher (extra `open_all_apps`), la recorre siempre igual con las flechas y lee `dumpsys gfxinfo`. La tabla de arriba es anterior a esa medida. El launcher no se cierra a la fuerza para medir su apertura, porque Android desactivaría el servicio del botón Inicio.
 
+Navegación por «Todas las apps», 0.3.1 frente a la versión optimizada, en el mismo Fire Stick y sin fotos personales (29-12-2026, `input keyevent` con las dos instaladas a la vez):
+
+| | 0.3.1 recién instalada | 0.3.1 compilada entera | Optimizada (se compila al instalar) |
+|---|---|---|---|
+| Fotogramas lentos | 96 % | 45 % | **0,7 %** |
+| 90 % de los fotogramas en | 40 ms | 35 ms | **8 ms** |
+| Arranque en frío | 432 ms | 394 ms | **376 ms** |
+
 ### Reglas para que siga siendo ligero
 
 - Lo que se repite con el tiempo va en `WhileVisible` (`ui/Clock.kt`), no en `LaunchedEffect`: este sigue en marcha detrás de otra app.

@@ -103,8 +103,9 @@ public sealed class LauncherService(AdbClient adb, IBundledLauncher bundled)
     }
 
     /// <summary>
-    /// An app installed over adb runs interpreted until Android compiles it, some idle night. Compiling it now makes
-    /// it smooth from the first use. If it fails the launcher works the same, only slower at first.
+    /// On install Fire OS only compiles the parts listed in the profiles of the libraries, not the launcher's own
+    /// code. Compiling all of it takes slow frames from about 9 % to 1 % (Fire TV Stick 4K Max). If it fails the
+    /// launcher works the same, only less smoothly.
     /// </summary>
     private async Task PrecompileAsync(string serial, Job job, CancellationToken ct)
     {
